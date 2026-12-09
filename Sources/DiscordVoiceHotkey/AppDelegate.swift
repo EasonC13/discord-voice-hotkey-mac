@@ -10,6 +10,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var automaticSendItem: NSMenuItem!
     private var microphoneItem: NSMenuItem!
     private var accessibilityItem: NSMenuItem!
+    private var cancelItem: NSMenuItem!
+    private var cancelHotKey: GlobalHotKey?
     private var hotKey: GlobalHotKey?
     private var hotKeyConfiguration = HotKeyConfiguration.load()
     private var shortcutCapture: ShortcutCaptureWindowController?
@@ -23,7 +25,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.setActivationPolicy(.accessory)
         runtime.setAutomaticSendEnabled(automaticSendEnabled)
         configureStatusItem()
-        registerHotKey(hotKeyConfiguration, showErrorOnFailure: true)
+        // Reject a saved collision without rewriting it or silently stealing it.
+        if !CancelShortcut.matches(keyCode: hotKeyConfiguration.keyCode, modifiers: hotKeyConfiguration.carbonModifiers) {
+            registerHotKey(hotKeyConfiguration, showErrorOnFailure: true)
+            registerCancelHotKey()
+        } else {
+            showError("Your saved audio shortcut conflicts with Ctrl+1 (Cancel Recording). Neither hotkey is enabled. Choose a different audio shortcut from Change Shortcut. Your saved setting has not been overwritten.")
+        }
         runtime.requestInitialPermissions()
         showFirstLaunchHelpIfNeeded()
     }
@@ -46,6 +54,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         )
         startStopItem.target = self
         menu.addItem(startStopItem)
+        cancelItem = NSMenuItem(title: "Cancel Recording  ⌃1", action: #selector(cancelRecording), keyEquivalent: "")
+        cancelItem.target = self
+        menu.addItem(cancelItem)
 
         shortcutItem = NSMenuItem(
             title: "Change Shortcut…",
@@ -111,6 +122,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    @objc private func cancelRecording() {
+        machine.cancel()
+        updateStatusAppearance()
+        refreshMenu()
+    }
+
+    private func registerCancelHotKey() {
+        do {
+            cancelHotKey = try GlobalHotKey(configuration: HotKeyConfiguration(
+                keyCode: CancelShortcut.keyCode, carbonModifiers: CancelShortcut.modifiers, displayName: "⌃1"
+            )) { [weak self] in self?.cancelRecording() }
+        } catch { showError(error.localizedDescription) }
+    }
+
     @objc private func changeShortcut() {
         if shortcutCapture == nil {
             shortcutCapture = ShortcutCaptureWindowController { [weak self] configuration in
@@ -151,6 +176,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func applyHotKey(_ configuration: HotKeyConfiguration) throws {
+        guard !CancelShortcut.matches(keyCode: configuration.keyCode, modifiers: configuration.carbonModifiers) else {
+            throw NSError(domain: "DiscordVoiceHotkey", code: 1, userInfo: [NSLocalizedDescriptionKey: "Ctrl+1 is reserved for Cancel Recording. Choose a different audio shortcut."])
+        }
         guard HotKeyRegistrationPolicy.shouldAttemptRegistration(
             configurationChanged: configuration != hotKeyConfiguration,
             hasActiveRegistration: hotKey != nil
@@ -161,6 +189,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         hotKey = replacement
         hotKeyConfiguration = configuration
         configuration.save()
+        if cancelHotKey == nil { registerCancelHotKey() }
         refreshMenu()
     }
 
@@ -183,11 +212,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             ? .systemRed
             : nil
         button.toolTip = machine.isRecording
-            ? "Recording… Press \(hotKeyConfiguration.displayName) to stop"
+            ? "Recording… Press \(hotKeyConfiguration.displayName) to stop, or ⌃1 to cancel"
             : "Press \(hotKeyConfiguration.displayName) to record"
     }
 
     private func refreshMenu() {
+        cancelItem?.isEnabled = machine.isRecording
         startStopItem?.title = machine.isRecording
             ? (automaticSendEnabled
                 ? "Stop, Paste, and Send  \(hotKeyConfiguration.displayName)"
@@ -213,7 +243,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let self else { return }
             let alert = NSAlert()
             alert.messageText = "Discord Voice Hotkey is ready"
-            alert.informativeText = "The microphone icon now lives in your menu bar.\n\nPress \(self.hotKeyConfiguration.displayName) once to record and again to paste and automatically send the audio attachment. You can change the shortcut or disable automatic sending from the menu bar."
+            alert.informativeText = "The microphone icon now lives in your menu bar.\n\nPress \(self.hotKeyConfiguration.displayName) once to record and again to paste and automatically send the audio attachment. Press Ctrl+1 to discard the current recording and remain idle; press the recording shortcut again to start fresh. You can change the shortcut or disable automatic sending from the menu bar."
             alert.alertStyle = .informational
             alert.addButton(withTitle: "Got it")
             NSApp.activate(ignoringOtherApps: true)

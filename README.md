@@ -31,6 +31,12 @@ Automatic sending is enabled by default. Turn **Send Automatically After Paste (
 
 The app records through AVFoundation, then uses macOS's built-in `afconvert` and a local Ogg muxer to send **Opus audio in an `.ogg` container**. This gives Discord and Hermes-compatible agents an unambiguous `audio/ogg` attachment without requiring Homebrew or FFmpeg. If macOS cannot complete the conversion, the original `.m4a` recording is preserved and sent instead of losing the message.
 
+### Cancel recording
+
+Press `Control + 1` (or choose **Cancel Recording** in the menu) to stop and discard only the current recording, at any duration. Nothing is pasted or sent and the app stays idle. Press `Control + R` explicitly to start a fresh recording; press it again to finish normally. Ctrl+1 while idle does nothing, including leaving the clipboard untouched. Held keys do not repeat actions.
+
+Ctrl+1 is reserved: choosing it as an audio shortcut is rejected. If an older saved audio shortcut is Ctrl+1, the app reports the conflict and leaves both hotkeys disabled until you choose a different audio shortcut; it does not overwrite your saved setting or silently steal the binding. Other custom audio shortcuts are unchanged.
+
 ### Custom shortcut
 
 Open the menu bar icon and choose **Change Shortcut…**, then press any combination containing at least one modifier key. The shortcut is applied immediately and saved across app restarts. Updating the app does not overwrite a shortcut you previously customized.

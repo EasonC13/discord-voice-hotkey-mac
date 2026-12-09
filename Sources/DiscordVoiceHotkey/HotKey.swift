@@ -75,25 +75,38 @@ final class GlobalHotKey {
     private var hotKeyRef: EventHotKeyRef?
     private var handlerRef: EventHandlerRef?
     private let callback: () -> Void
+    private var pressGate = HotKeyPressGate()
+    private static var nextID: UInt32 = 0
+    private let identifierID: UInt32
 
     init(configuration: HotKeyConfiguration, callback: @escaping () -> Void) throws {
         self.callback = callback
+        Self.nextID += 1
+        identifierID = Self.nextID
 
-        var eventType = EventTypeSpec(
-            eventClass: OSType(kEventClassKeyboard),
-            eventKind: UInt32(kEventHotKeyPressed)
-        )
+        var eventTypes = [
+            EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed)),
+            EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyReleased)),
+        ]
         let pointer = Unmanaged.passUnretained(self).toOpaque()
         let handlerStatus = InstallEventHandler(
             GetApplicationEventTarget(),
-            { _, _, userData in
-                guard let userData else { return OSStatus(eventNotHandledErr) }
+            { _, event, userData in
+                guard let userData, let event else { return OSStatus(eventNotHandledErr) }
                 let hotKey = Unmanaged<GlobalHotKey>.fromOpaque(userData).takeUnretainedValue()
-                DispatchQueue.main.async { hotKey.callback() }
+                var identifier = EventHotKeyID()
+                guard GetEventParameter(event, EventParamName(kEventParamDirectObject),
+                    EventParamType(typeEventHotKeyID), nil,
+                    MemoryLayout<EventHotKeyID>.size, nil, &identifier) == noErr,
+                    identifier.signature == OSType(0x4456484B),
+                    identifier.id == hotKey.identifierID else { return OSStatus(eventNotHandledErr) }
+                if hotKey.pressGate.handle(isPressed: GetEventKind(event) == UInt32(kEventHotKeyPressed)) {
+                    DispatchQueue.main.async { hotKey.callback() }
+                }
                 return noErr
             },
-            1,
-            &eventType,
+            2,
+            &eventTypes,
             pointer,
             &handlerRef
         )
@@ -101,7 +114,7 @@ final class GlobalHotKey {
             throw RegistrationError.installHandler(handlerStatus)
         }
 
-        let identifier = EventHotKeyID(signature: OSType(0x4456484B), id: 1) // DVHK
+        let identifier = EventHotKeyID(signature: OSType(0x4456484B), id: identifierID) // DVHK
         let registerStatus = RegisterEventHotKey(
             configuration.keyCode,
             configuration.carbonModifiers,
