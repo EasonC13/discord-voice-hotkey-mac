@@ -3,6 +3,49 @@ import XCTest
 @testable import DiscordVoiceHotkeyCore
 
 final class RecordingSessionMachineTests: XCTestCase {
+    func testExplicitCancelDiscardsAndStaysIdleUntilExplicitRestart() throws {
+        let runtime = MockRuntime()
+        let machine = RecordingSessionMachine(runtime: runtime)
+        let start = Date(timeIntervalSince1970: 100)
+        machine.cancel()
+        XCTAssertEqual(runtime.events, [])
+        try machine.toggle(now: start)
+        machine.cancel()
+        XCTAssertFalse(machine.isRecording)
+        XCTAssertEqual(runtime.events, ["capture", "start", "stop:true", "restoreNow:clipboard-1"])
+        machine.cancel()
+        XCTAssertEqual(runtime.events.count, 4)
+        try machine.toggle(now: start.addingTimeInterval(60))
+        XCTAssertTrue(machine.isRecording)
+        try machine.toggle(now: start.addingTimeInterval(62))
+        XCTAssertFalse(machine.isRecording)
+        XCTAssertEqual(Array(runtime.events.suffix(4)), ["stop:false", "activate:42", "paste:voice.m4a", "restoreLater:clipboard-1"])
+    }
+
+    func testCancelAtAnyDurationDeletesFileAndPreservesPendingClipboard() throws {
+        for elapsed in [0.0, 0.2, 2.0, 3600.0] {
+            for userCopied in [false, true] {
+                let runtime = ClipboardRuntime()
+                let machine = RecordingSessionMachine(runtime: runtime)
+                let start = Date(timeIntervalSince1970: 100)
+                try machine.toggle(now: start)
+                try machine.toggle(now: start.addingTimeInterval(1))
+                try machine.toggle(now: Date().addingTimeInterval(-elapsed))
+                if userCopied { runtime.value = "user-copy"; runtime.count += 1 }
+                machine.cancel()
+                XCTAssertFalse(machine.isRecording, "duration \(elapsed)")
+                XCTAssertFalse(FileManager.default.fileExists(atPath: runtime.file.path))
+                XCTAssertEqual(runtime.pastes, 1)
+                XCTAssertEqual(runtime.activations, 1)
+                XCTAssertEqual(runtime.value, userCopied ? "user-copy" : "audio")
+                runtime.restoreClipboardNow(token: "1")
+                XCTAssertEqual(runtime.value, userCopied ? "user-copy" : "original")
+                machine.cancel()
+                XCTAssertEqual(runtime.value, userCopied ? "user-copy" : "original")
+            }
+        }
+    }
+
     func testFirstToggleCapturesContextAndStartsRecording() throws {
         let runtime = MockRuntime()
         let machine = RecordingSessionMachine(runtime: runtime)
@@ -182,4 +225,40 @@ private final class MockRuntime: RecordingSessionRuntime {
         restoreCompletion = nil
         completion?()
     }
+}
+
+private final class ClipboardRuntime: RecordingSessionRuntime {
+    var value = "original"
+    var count = 1
+    var clipboard = ClipboardTransaction<String>()
+    var token = 0
+    var pastes = 0
+    var activations = 0
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    deinit { try? FileManager.default.removeItem(at: file) }
+    func captureContext(at date: Date) -> RecordingContext {
+        token += 1
+        return RecordingContext(clipboardToken: String(token), frontmostApplicationPID: 42, startedAt: date)
+    }
+    func startRecording() throws { try Data("audio".utf8).write(to: file) }
+    func stopRecording(cancel: Bool) -> URL? {
+        if cancel { try? FileManager.default.removeItem(at: file); return nil }
+        return file
+    }
+    func activateApplication(pid: Int32?) { activations += 1 }
+    func pasteAudioFile(_ url: URL) throws {
+        pastes += 1
+        clipboard.preparePaste(snapshot: value, changeCount: count)
+        count += 1
+        value = "audio"
+        clipboard.didWrite(token: String(token), changeCount: count)
+    }
+    func deleteRecording(at url: URL) { try? FileManager.default.removeItem(at: url) }
+    func shutdownRecordingStorage() {}
+    func restoreClipboardNow(token: String) {
+        if let snapshot = clipboard.restore(token: token, changeCount: count) {
+            value = snapshot; count += 1
+        }
+    }
+    func restoreClipboardLater(token: String, completion: @escaping () -> Void) {}
 }

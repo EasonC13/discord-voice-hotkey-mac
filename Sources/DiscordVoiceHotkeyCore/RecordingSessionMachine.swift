@@ -49,6 +49,14 @@ public final class RecordingSessionMachine {
         self.runtime = runtime
     }
 
+    /// Discard only the active recording; never start one or touch an older paste.
+    public func cancel() {
+        guard let activeContext = context else { return }
+        context = nil
+        _ = runtime.stopRecording(cancel: true)
+        runtime.restoreClipboardNow(token: activeContext.clipboardToken)
+    }
+
     public func shutdown() {
         context = nil
         runtime.shutdownRecordingStorage()
