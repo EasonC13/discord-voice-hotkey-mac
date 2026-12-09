@@ -1,5 +1,5 @@
 public enum CancelShortcut {
-    public static let keyCode: UInt32 = 18
+    public static let keyCode: UInt32 = 14
     public static let modifiers: UInt32 = 1 << 12
     public static func matches(keyCode: UInt32, modifiers: UInt32) -> Bool {
         keyCode == self.keyCode && modifiers == self.modifiers

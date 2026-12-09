@@ -30,7 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             registerHotKey(hotKeyConfiguration, showErrorOnFailure: true)
             registerCancelHotKey()
         } else {
-            showError("Your saved audio shortcut conflicts with Ctrl+1 (Cancel Recording). Neither hotkey is enabled. Choose a different audio shortcut from Change Shortcut. Your saved setting has not been overwritten.")
+            showError("Your saved audio shortcut conflicts with Ctrl+E (Cancel Recording). Neither hotkey is enabled. Choose a different audio shortcut from Change Shortcut. Your saved setting has not been overwritten.")
         }
         runtime.requestInitialPermissions()
         showFirstLaunchHelpIfNeeded()
@@ -54,7 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         )
         startStopItem.target = self
         menu.addItem(startStopItem)
-        cancelItem = NSMenuItem(title: "Cancel Recording  ⌃1", action: #selector(cancelRecording), keyEquivalent: "")
+        cancelItem = NSMenuItem(title: "Cancel Recording  ⌃E", action: #selector(cancelRecording), keyEquivalent: "")
         cancelItem.target = self
         menu.addItem(cancelItem)
 
@@ -131,7 +131,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func registerCancelHotKey() {
         do {
             cancelHotKey = try GlobalHotKey(configuration: HotKeyConfiguration(
-                keyCode: CancelShortcut.keyCode, carbonModifiers: CancelShortcut.modifiers, displayName: "⌃1"
+                keyCode: CancelShortcut.keyCode, carbonModifiers: CancelShortcut.modifiers, displayName: "⌃E"
             )) { [weak self] in self?.cancelRecording() }
         } catch { showError(error.localizedDescription) }
     }
@@ -177,7 +177,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func applyHotKey(_ configuration: HotKeyConfiguration) throws {
         guard !CancelShortcut.matches(keyCode: configuration.keyCode, modifiers: configuration.carbonModifiers) else {
-            throw NSError(domain: "DiscordVoiceHotkey", code: 1, userInfo: [NSLocalizedDescriptionKey: "Ctrl+1 is reserved for Cancel Recording. Choose a different audio shortcut."])
+            throw NSError(domain: "DiscordVoiceHotkey", code: 1, userInfo: [NSLocalizedDescriptionKey: "Ctrl+E is reserved for Cancel Recording. Choose a different audio shortcut."])
         }
         guard HotKeyRegistrationPolicy.shouldAttemptRegistration(
             configurationChanged: configuration != hotKeyConfiguration,
@@ -212,7 +212,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             ? .systemRed
             : nil
         button.toolTip = machine.isRecording
-            ? "Recording… Press \(hotKeyConfiguration.displayName) to stop, or ⌃1 to cancel"
+            ? "Recording… Press \(hotKeyConfiguration.displayName) to stop, or ⌃E to cancel"
             : "Press \(hotKeyConfiguration.displayName) to record"
     }
 
@@ -243,7 +243,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let self else { return }
             let alert = NSAlert()
             alert.messageText = "Discord Voice Hotkey is ready"
-            alert.informativeText = "The microphone icon now lives in your menu bar.\n\nPress \(self.hotKeyConfiguration.displayName) once to record and again to paste and automatically send the audio attachment. Press Ctrl+1 to discard the current recording and remain idle; press the recording shortcut again to start fresh. You can change the shortcut or disable automatic sending from the menu bar."
+            alert.informativeText = "The microphone icon now lives in your menu bar.\n\nPress \(self.hotKeyConfiguration.displayName) once to record and again to paste and automatically send the audio attachment. Press Ctrl+E to discard the current recording and remain idle; press the recording shortcut again to start fresh. You can change the shortcut or disable automatic sending from the menu bar."
             alert.alertStyle = .informational
             alert.addButton(withTitle: "Got it")
             NSApp.activate(ignoringOtherApps: true)
