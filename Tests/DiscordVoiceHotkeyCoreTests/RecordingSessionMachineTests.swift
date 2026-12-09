@@ -3,6 +3,25 @@ import XCTest
 @testable import DiscordVoiceHotkeyCore
 
 final class RecordingSessionMachineTests: XCTestCase {
+    func testExplicitCancelDiscardsAndStaysIdleUntilExplicitRestart() throws {
+        let runtime = MockRuntime()
+        let machine = RecordingSessionMachine(runtime: runtime)
+        let start = Date(timeIntervalSince1970: 100)
+        machine.cancel()
+        XCTAssertEqual(runtime.events, [])
+        try machine.toggle(now: start)
+        machine.cancel()
+        XCTAssertFalse(machine.isRecording)
+        XCTAssertEqual(runtime.events, ["capture", "start", "stop:true", "restoreNow:clipboard-1"])
+        machine.cancel()
+        XCTAssertEqual(runtime.events.count, 4)
+        try machine.toggle(now: start.addingTimeInterval(60))
+        XCTAssertTrue(machine.isRecording)
+        try machine.toggle(now: start.addingTimeInterval(62))
+        XCTAssertFalse(machine.isRecording)
+        XCTAssertEqual(Array(runtime.events.suffix(4)), ["stop:false", "activate:42", "paste:voice.m4a", "restoreLater:clipboard-1"])
+    }
+
     func testFirstToggleCapturesContextAndStartsRecording() throws {
         let runtime = MockRuntime()
         let machine = RecordingSessionMachine(runtime: runtime)
