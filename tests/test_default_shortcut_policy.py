@@ -26,7 +26,7 @@ if __name__ == "__main__":
     assert "GetEventParameter" in hotkey, "Multiple hotkeys must route by unique Carbon ID"
     assert "kEventHotKeyReleased" in hotkey, "Held presses must reset only on release"
     assert "HotKeyPressGate" in hotkey
-    assert "CancelShortcut.matches" in app, "Reject reserved Ctrl+1 explicitly"
+    assert "CancelShortcut.matches" in app, "Reject reserved Ctrl+E explicitly"
     assert "cancelHotKey = try GlobalHotKey" in app
     assert "self?.cancelRecording()" in app
     assert "machine.cancel()" in app

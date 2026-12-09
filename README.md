@@ -33,9 +33,9 @@ The app records through AVFoundation, then uses macOS's built-in `afconvert` and
 
 ### Cancel recording
 
-Press `Control + 1` (or choose **Cancel Recording** in the menu) to stop and discard only the current recording, at any duration. Nothing is pasted or sent and the app stays idle. Press `Control + R` explicitly to start a fresh recording; press it again to finish normally. Ctrl+1 while idle does nothing, including leaving the clipboard untouched. Held keys do not repeat actions.
+Press `Control + E` (letter E) (or choose **Cancel Recording** in the menu) to stop and discard only the current recording, at any duration. Nothing is pasted or sent and the app stays idle. Press `Control + R` explicitly to start a fresh recording; press it again to finish normally. Ctrl+E while idle does nothing, including leaving the clipboard untouched. Held keys do not repeat actions.
 
-Ctrl+1 is reserved: choosing it as an audio shortcut is rejected. If an older saved audio shortcut is Ctrl+1, the app reports the conflict and leaves both hotkeys disabled until you choose a different audio shortcut; it does not overwrite your saved setting or silently steal the binding. Other custom audio shortcuts are unchanged.
+Ctrl+E is reserved: choosing it as an audio shortcut is rejected. If an older saved audio shortcut is Ctrl+E, the app reports the conflict and leaves both hotkeys disabled until you choose a different audio shortcut; it does not overwrite your saved setting or silently steal the binding. Other custom audio shortcuts are unchanged. Ctrl+1 is no longer reserved or registered as a cancellation shortcut.
 
 ### Custom shortcut
 
