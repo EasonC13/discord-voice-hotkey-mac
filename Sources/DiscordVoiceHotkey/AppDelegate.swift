@@ -3,7 +3,16 @@ import DiscordVoiceHotkeyCore
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let runtime = MacRecordingRuntime()
-    private lazy var machine = RecordingSessionMachine(runtime: runtime)
+    private lazy var speechJobs = SpeechJobs(runtime: runtime)
+    private lazy var machine = RecordingSessionMachine(runtime: runtime, transcribe: { [weak self] url in
+        self?.transcribe(url)
+    })
+    private var textHotKey: GlobalHotKey?
+    private var transcriptLease: TranscriptInputLease?
+    private var recordingGeneration = UUID()
+    private var recoveryItem: NSMenuItem?
+    private var transcriptionItem: NSMenuItem?
+    private var serverURL: String { UserDefaults.standard.string(forKey: "speechServerURL") ?? SpeechEndpoint.defaultURL }
     private var statusItem: NSStatusItem!
     private var startStopItem: NSMenuItem!
     private var shortcutItem: NSMenuItem!
@@ -25,18 +34,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.setActivationPolicy(.accessory)
         runtime.setAutomaticSendEnabled(automaticSendEnabled)
         configureStatusItem()
+        speechJobs.onChange = { [weak self] in self?.refreshMenu() }
         // Reject a saved collision without rewriting it or silently stealing it.
-        if !CancelShortcut.matches(keyCode: hotKeyConfiguration.keyCode, modifiers: hotKeyConfiguration.carbonModifiers) {
+        if !isReserved(hotKeyConfiguration) {
             registerHotKey(hotKeyConfiguration, showErrorOnFailure: true)
             registerCancelHotKey()
+            registerTextHotKey()
         } else {
-            showError("Your saved audio shortcut conflicts with Ctrl+E (Cancel Recording). Neither hotkey is enabled. Choose a different audio shortcut from Change Shortcut. Your saved setting has not been overwritten.")
+            showError("Your saved audio shortcut conflicts with Ctrl+E (Cancel) or Ctrl+T (Transcribe). Hotkeys are disabled. Choose a different audio shortcut from Change Shortcut. Your saved setting has not been overwritten.")
         }
         runtime.requestInitialPermissions()
         showFirstLaunchHelpIfNeeded()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        speechJobs.shutdown()
+        transcriptLease = nil
         machine.shutdown()
     }
 
@@ -57,6 +70,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         cancelItem = NSMenuItem(title: "Cancel Recording  ⌃E", action: #selector(cancelRecording), keyEquivalent: "")
         cancelItem.target = self
         menu.addItem(cancelItem)
+        let textItem = NSMenuItem(title: "Start Recording / Stop and Transcribe  ⌃T", action: #selector(toggleTextRecording), keyEquivalent: "")
+        textItem.target = self
+        menu.addItem(textItem)
+        transcriptionItem = textItem
+        let serverItem = NSMenuItem(title: "Transcription Server URL…", action: #selector(changeSpeechServer), keyEquivalent: "")
+        serverItem.target = self
+        menu.addItem(serverItem)
+        let recovery = NSMenuItem(title: "Recover Transcript / Retry Audio…", action: #selector(recoverSpeech), keyEquivalent: "")
+        recovery.target = self
+        menu.addItem(recovery)
+        recoveryItem = recovery
 
         shortcutItem = NSMenuItem(
             title: "Change Shortcut…",
@@ -111,8 +135,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func toggleRecording() {
+        toggle(delivery: .audio)
+    }
+
+    @objc private func toggleTextRecording() { toggle(delivery: .text) }
+
+    private func toggle(delivery: RecordingDelivery) {
+        let wasRecording = machine.isRecording
+        let lease = wasRecording ? transcriptLease : TranscriptInputLease.capture()
         do {
-            try machine.toggle()
+            if !wasRecording { transcriptLease = lease }
+            try machine.toggle(delivery: delivery)
+            if !wasRecording, machine.isRecording { recordingGeneration = UUID() }
+            if !machine.isRecording { transcriptLease = nil }
             updateStatusAppearance()
             refreshMenu()
         } catch {
@@ -123,9 +158,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func cancelRecording() {
+        transcriptLease = nil
         machine.cancel()
         updateStatusAppearance()
         refreshMenu()
+    }
+
+    private func isReserved(_ configuration: HotKeyConfiguration) -> Bool {
+        CancelShortcut.matches(keyCode: configuration.keyCode, modifiers: configuration.carbonModifiers)
+            || (configuration.keyCode == 17 && configuration.carbonModifiers == 4096)
+    }
+
+    private func registerTextHotKey() {
+        do {
+            textHotKey = try GlobalHotKey(configuration: HotKeyConfiguration(
+                keyCode: 17, carbonModifiers: 4096, displayName: "⌃T"
+            )) { [weak self] in self?.toggleTextRecording() }
+        } catch { showError(error.localizedDescription) }
+    }
+
+    private func transcribe(_ audio: URL) {
+        let generation = recordingGeneration
+        do {
+            try speechJobs.submit(audio, server: serverURL, lease: transcriptLease) { [weak self] in
+                self?.recordingGeneration == generation && self?.machine.isRecording == false
+            }
+        } catch {
+            showError("Could not save audio for transcription. The recording is still in the recording cache. Free disk space before quitting.")
+        }
+    }
+
+    @objc private func recoverSpeech() { speechJobs.presentRecovery(server: serverURL) }
+
+    @objc private func changeSpeechServer() {
+        let alert = NSAlert()
+        alert.messageText = "Transcription Server URL"
+        alert.informativeText = "Default: \(SpeechEndpoint.defaultURL)\nTailscale must be connected as the server owner. No API key is needed. Audio is forwarded by the private server to the subscription transcription service. Text is pasted only; Enter is never pressed."
+        let input = NSTextField(frame: NSRect(x: 0, y: 0, width: 420, height: 24))
+        input.stringValue = serverURL
+        alert.accessoryView = input
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        do {
+            let value = input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            _ = try SpeechEndpoint.validate(value)
+            UserDefaults.standard.set(value, forKey: "speechServerURL")
+        } catch { showError(error.localizedDescription) }
     }
 
     private func registerCancelHotKey() {
@@ -164,7 +244,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func showAbout() {
         let alert = NSAlert()
         alert.messageText = "Discord Voice Hotkey"
-        alert.informativeText = "A native menu bar recorder for macOS.\n\nPress \(hotKeyConfiguration.displayName) to start recording, then press it again to paste an M4A audio attachment and send it automatically after 0.2 seconds."
+        alert.informativeText = "A native menu bar recorder for macOS.\n\nCtrl+R or Ctrl+T starts recording. Stop with your audio shortcut for an attachment, or Ctrl+T for transcription and text-only paste (no Enter). Ctrl+E cancels. Transcription uses your configured private server."
         alert.alertStyle = .informational
         alert.addButton(withTitle: "OK")
         NSApp.activate(ignoringOtherApps: true)
@@ -176,8 +256,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func applyHotKey(_ configuration: HotKeyConfiguration) throws {
-        guard !CancelShortcut.matches(keyCode: configuration.keyCode, modifiers: configuration.carbonModifiers) else {
-            throw NSError(domain: "DiscordVoiceHotkey", code: 1, userInfo: [NSLocalizedDescriptionKey: "Ctrl+E is reserved for Cancel Recording. Choose a different audio shortcut."])
+        guard !isReserved(configuration) else {
+            throw NSError(domain: "DiscordVoiceHotkey", code: 1, userInfo: [NSLocalizedDescriptionKey: "Ctrl+E (Cancel) and Ctrl+T (Transcribe) are reserved. Choose a different audio shortcut."])
         }
         guard HotKeyRegistrationPolicy.shouldAttemptRegistration(
             configurationChanged: configuration != hotKeyConfiguration,
@@ -190,6 +270,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         hotKeyConfiguration = configuration
         configuration.save()
         if cancelHotKey == nil { registerCancelHotKey() }
+        if textHotKey == nil { registerTextHotKey() }
         refreshMenu()
     }
 
@@ -212,11 +293,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             ? .systemRed
             : nil
         button.toolTip = machine.isRecording
-            ? "Recording… Press \(hotKeyConfiguration.displayName) to stop, or ⌃E to cancel"
-            : "Press \(hotKeyConfiguration.displayName) to record"
+            ? "Recording… \(hotKeyConfiguration.displayName): audio; ⌃T: text only; ⌃E: cancel"
+            : "Press \(hotKeyConfiguration.displayName) or ⌃T to record"
     }
 
     private func refreshMenu() {
+        recoveryItem?.title = "Recover Transcript / Retry Audio (\(speechJobs.availableCount))…"
+        recoveryItem?.isEnabled = speechJobs.availableCount > 0
+        transcriptionItem?.title = machine.isRecording ? "Stop and Transcribe  ⌃T" : "Start Recording  ⌃T"
+        if speechJobs.pendingCount > 0 { recoveryItem?.title += " — Transcribing \(speechJobs.pendingCount)" }
         cancelItem?.isEnabled = machine.isRecording
         startStopItem?.title = machine.isRecording
             ? (automaticSendEnabled
@@ -243,7 +328,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let self else { return }
             let alert = NSAlert()
             alert.messageText = "Discord Voice Hotkey is ready"
-            alert.informativeText = "The microphone icon now lives in your menu bar.\n\nPress \(self.hotKeyConfiguration.displayName) once to record and again to paste and automatically send the audio attachment. Press Ctrl+E to discard the current recording and remain idle; press the recording shortcut again to start fresh. You can change the shortcut or disable automatic sending from the menu bar."
+            alert.informativeText = "The microphone icon now lives in your menu bar.\n\nPress \(self.hotKeyConfiguration.displayName) or Ctrl+T to record. Stop with your audio shortcut to paste the attachment, or Ctrl+T to transcribe and paste text only (no Enter). Ctrl+E discards the current recording. Configure Transcription Server URL from the menu; Tailscale is required for the default private service. Recover Transcript / Retry Audio keeps failed or uncertain results available for explicit Copy."
             alert.alertStyle = .informational
             alert.addButton(withTitle: "Got it")
             NSApp.activate(ignoringOtherApps: true)

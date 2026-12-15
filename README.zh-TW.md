@@ -35,7 +35,7 @@ App 先透過 AVFoundation 錄音，再使用 macOS 內建的 `afconvert` 與本
 
 按 `Control + E`（英文字母 E），或選單中的 **Cancel Recording**，即可在任何錄音長度下停止並丟棄當次錄音，不貼上、不送出，且保持待命。必須再按 `Control + R` 才會重新開始錄音；再次按下則正常完成。待命時按 Ctrl+E 不會變動剪貼簿，長按快捷鍵不會重複觸發。
 
-Ctrl+E 保留給取消錄音，不能設為錄音快捷鍵。若已儲存的錄音快捷鍵是 Ctrl+E，App 會顯示衝突並停用兩個快捷鍵，直到你選擇其他錄音快捷鍵；不會覆寫設定。Ctrl+1 不再保留或作為取消快捷鍵註冊；其他自訂錄音快捷鍵保持不變。
+Ctrl+E／Ctrl+T 保留給取消／轉錄，不能設為錄音快捷鍵。若已儲存的錄音快捷鍵與其衝突，App 會顯示衝突並停用所有快捷鍵，直到你選擇其他錄音快捷鍵；不會覆寫設定。Ctrl+1 不再保留或作為取消快捷鍵註冊；其他自訂錄音快捷鍵保持不變。
 
 ### 自訂快捷鍵
 
@@ -45,7 +45,7 @@ Ctrl+E 保留給取消錄音，不能設為錄音快捷鍵。若已儲存的錄�
 
 即使上一段語音的剪貼簿還在等待恢復，也能立即再次按快捷鍵開始錄音。App 會在貼上語音前保存剪貼簿，並在最後一次貼上約 1.5 秒後恢復。連續貼上會沿用這一輪開始前的原始剪貼簿，不會把暫時的語音附件當成原始內容。如果你在錄音或等待恢復期間複製新內容，新的剪貼簿優先保留。取消下一段錄音也不會提前恢復上一段仍在等待貼上的剪貼簿。
 
-短於 0.5 秒的錄音會取消。暫存錄音會在 30 分鐘後刪除。
+短於 0.5 秒的錄音會取消。語音附件的暫存錄音會在 30 分鐘後刪除；轉錄復原音檔依下述手動複製／丟棄規則保留。
 
 ## 搭配 Hermes Agent 使用
 
@@ -53,26 +53,21 @@ Ctrl+E 保留給取消錄音，不能設為錄音快捷鍵。若已儲存的錄�
 
 若要了解維護者實測的低延遲流程，包括 fast provisional STT、背景 `large-v3` 核實、語意一致時靜默、只在實質差異時修正、副作用安全與可重用 Hermes skill，請參考 **[優化 Hermes Agent 語音控制](docs/hermes-agent-dual-pass-stt.zh-TW.md)**。
 
-### 推薦的語音轉文字引擎
+### 目前的轉錄服務
 
-我們首選並推薦使用本機的 **faster-whisper**。語音會留在執行 Hermes 的主機上，不需要 API key，也不必交給雲端轉錄服務。這也是本專案維護者目前實際採用的設定，使用 `large-v3` 模型來提升繁體中文、英文及中英混合語音的辨識準確度：
+維護者目前採用下述 Tailscale 私有訂閱轉錄服務，**不會自動改用本機／GPU 或付費 API**。舊版雙模型與本機 Whisper 文件僅保留歷史整合方式，不代表目前 App 的引擎或備援。
 
-```bash
-hermes config set stt.enabled true
-hermes config set stt.provider local
-hermes config set stt.local.model large-v3
-```
+### 轉文字並貼上（v2.5）
 
-模型會在 Hermes 主機上執行，該主機可以是你的 Mac，也可以是另一台伺服器。如果 `large-v3` 對目前硬體太慢或太占記憶體，可依序改用 `medium`、`small` 或 `base`。
+- 待命時，**Ctrl+R 或 Ctrl+T 都會開始同一種錄音**，起始按鍵不鎖定模式。
+- 錄音中按 **Ctrl+R**（或已儲存的自訂錄音快捷鍵）維持原本的語音附件行為；按 **Ctrl+T** 則停止、轉錄並**只貼文字，不按 Enter**；**Ctrl+E** 丟棄當次錄音。
+- 選單 **Transcription Server URL…** 可調整伺服器，預設 `http://100.81.16.55:18778`。Mac 須以端點擁有者的帳號連上 Tailscale。App 不需要 API key，也不存放訂閱憑證。Ctrl+E／Ctrl+T 保留給取消／轉錄，衝突的自訂設定不會被偷偷覆寫。
+- 停止後立即釋放麥克風，再於背景處理網路轉錄，可馬上錄下一段。開始新錄音會取消舊結果的自動貼上資格，但舊文字仍可手動複製。
+- 可用於一般支援輔助使用的文字輸入框，不限 Discord。必須確認原 App、視窗、輸入框、原文字與選取範圍未變動，並支援變更通知。焦點切換（包含切走再切回）、網頁導覽／版面變動、安全輸入框、不支援的 AX 介面或無法確定是否貼上，都透過 **Recover Transcript / Retry Audio… → Copy Text** 手動取回。不會自行切回舊視窗，也不會只因焦點變更就背景覆寫剪貼簿。
+- 復原音檔私密儲存在 `~/Library/Application Support/DiscordVoiceHotkey/SpeechRecovery/`，直到選擇 **Copy Text** 或 **Discard Audio and Transcript**。失敗可手動重試，重新啟動後也保留音檔；重試的結果一律手動複製。文字只在記憶體中，結束 App 後須以保留音檔重試。成功自動貼上也保留手動複製的復原入口，因為送出鍵盤事件不等於目標確實收到了文字。
+- 不記錄逐字稿／請求內容、不自動重試。伺服器將音訊轉送至未公開承諾的 ChatGPT 訂閱轉錄介面，**不是完全本機處理**；可用性、留存期限、實際模型與訂閱計量皆無保證。不傳送提示詞或對話上下文。
 
-如果 Hermes 主機無法順暢執行本機模型，或你更重視最低延遲，才建議將 **Groq Whisper API** 當作選用的雲端備援。透過 Hermes 設定加入 `GROQ_API_KEY` 後，選擇 Groq：
-
-```bash
-hermes config set stt.enabled true
-hermes config set stt.provider groq
-```
-
-可執行 `hermes tools` 安裝或設定語音相依套件與憑證。完整支援清單，包括 OpenAI、Mistral、xAI、ElevenLabs 與 DeepInfra，請參考官方的 [Hermes Voice & TTS 文件](https://hermes-agent.nousresearch.com/docs/user-guide/features/tts)。
+端點格式、擁有者身分驗證與部署邊界見 [Private speech endpoint](docs/private-speech-endpoint.md)。預設私有服務不是提供給任意公開下載者；其他使用者須部署自己的合法授權伺服器並修改 URL。
 
 ## 權限
 

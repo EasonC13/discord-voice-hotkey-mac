@@ -3,6 +3,26 @@ import XCTest
 @testable import DiscordVoiceHotkeyCore
 
 final class RecordingSessionMachineTests: XCTestCase {
+    func testStopShortcutChoosesDeliveryRatherThanStartShortcut() throws {
+        for startMode in [RecordingDelivery.audio, .text] {
+            for stopMode in [RecordingDelivery.audio, .text] {
+                let runtime = MockRuntime()
+                var texts: [URL] = []
+                let machine = RecordingSessionMachine(runtime: runtime, transcribe: { texts.append($0) })
+                let start = Date(timeIntervalSince1970: 100)
+                try machine.toggle(delivery: startMode, now: start)
+                XCTAssertTrue(machine.isRecording)
+                try machine.toggle(delivery: stopMode, now: start.addingTimeInterval(2))
+                XCTAssertFalse(machine.isRecording)
+                XCTAssertEqual(texts.count, stopMode == .text ? 1 : 0)
+                XCTAssertEqual(runtime.events.contains("paste:voice.m4a"), stopMode == .audio)
+                if stopMode == .text { XCTAssertFalse(runtime.events.contains("activate:42")) }
+                try machine.toggle(now: start.addingTimeInterval(3))
+                XCTAssertTrue(machine.isRecording)
+            }
+        }
+    }
+
     func testExplicitCancelDiscardsAndStaysIdleUntilExplicitRestart() throws {
         let runtime = MockRuntime()
         let machine = RecordingSessionMachine(runtime: runtime)

@@ -35,7 +35,7 @@ The app records through AVFoundation, then uses macOS's built-in `afconvert` and
 
 Press `Control + E` (letter E) (or choose **Cancel Recording** in the menu) to stop and discard only the current recording, at any duration. Nothing is pasted or sent and the app stays idle. Press `Control + R` explicitly to start a fresh recording; press it again to finish normally. Ctrl+E while idle does nothing, including leaving the clipboard untouched. Held keys do not repeat actions.
 
-Ctrl+E is reserved: choosing it as an audio shortcut is rejected. If an older saved audio shortcut is Ctrl+E, the app reports the conflict and leaves both hotkeys disabled until you choose a different audio shortcut; it does not overwrite your saved setting or silently steal the binding. Other custom audio shortcuts are unchanged. Ctrl+1 is no longer reserved or registered as a cancellation shortcut.
+Ctrl+E and Ctrl+T are reserved: choosing either as an audio shortcut is rejected. If an older saved audio shortcut conflicts, the app reports the conflict and leaves all hotkeys disabled until you choose a different audio shortcut; it does not overwrite your saved setting or silently steal the binding. Other custom audio shortcuts are unchanged. Ctrl+1 is no longer reserved or registered as a cancellation shortcut.
 
 ### Custom shortcut
 
@@ -45,7 +45,7 @@ Open the menu bar icon and choose **Change Shortcut…**, then press any combina
 
 Recording can start again immediately while a previous clipboard restore is pending. The app snapshots the clipboard immediately before pasting audio, then restores it approximately 1.5 seconds after the latest paste. Consecutive pastes share the original pre-burst clipboard, never a temporary audio attachment. If you copy something new during recording or the restore window, your newer clipboard takes priority. Cancelling a new recording does not prematurely restore a previous paste.
 
-Recordings shorter than 0.5 seconds are cancelled. Temporary recordings are removed after 30 minutes.
+Recordings shorter than 0.5 seconds are cancelled. Temporary audio-attachment recordings are removed after 30 minutes; transcription recovery audio follows the explicit Copy/Discard policy below.
 
 ## Using it with Hermes Agent
 
@@ -53,26 +53,21 @@ This app records and sends the audio file. [Hermes Agent](https://github.com/Nou
 
 For the maintainer's tested low-latency workflow—fast provisional STT, background `large-v3` verification, silent agreement, material-only correction, side-effect safety, and the reusable Hermes skill—see **[Optimizing Hermes Agent voice control](docs/hermes-agent-dual-pass-stt.md)**.
 
-### Recommended speech-to-text engine
+### Selected transcription route
 
-We recommend **local faster-whisper** first. Audio stays on the machine running Hermes, no API key or cloud transcription service is required, and it is the setup used by this project's maintainers. Our current deployment uses the `large-v3` model for strong Traditional Chinese, English, and mixed-language accuracy:
+The maintainer's current route is the private subscription-backed service described below, with **no local/GPU or paid API fallback**. The older dual-pass/local-Whisper documents are historical integrations, not the app's current provider or automatic fallback.
 
-```bash
-hermes config set stt.enabled true
-hermes config set stt.provider local
-hermes config set stt.local.model large-v3
-```
+### Transcribe and paste text (v2.5)
 
-The model runs on the Hermes host, which can be your Mac or a separate server. If `large-v3` is too slow or memory-intensive on your hardware, try `medium`, `small`, or `base` in that order.
+- While idle, **Ctrl+R or Ctrl+T starts the same recording**. The starting shortcut does not choose a mode.
+- While recording, **Ctrl+R** (or your saved custom audio shortcut) stops and delivers the audio attachment as before. **Ctrl+T** stops and requests transcription, then pastes **text only, without Enter**. **Ctrl+E** discards the active recording.
+- Choose **Transcription Server URL…** to change the server. Default: `http://100.81.16.55:18778`. The Mac must be connected to Tailscale as the endpoint owner's account. No API key or subscription credential belongs in the app. A custom audio shortcut that conflicts with Ctrl+E or Ctrl+T is rejected without overwriting saved settings.
+- Network recognition runs asynchronously after the microphone is released. You can immediately start another recording. This revokes automatic paste authority for older results, but retains their text for explicit Copy.
+- Text delivery supports ordinary accessible text inputs, not only Discord. It requires the original app, window, focused input, text and selection to remain unchanged, with supported Accessibility change notifications. Unsupported AX targets, secure fields, focus changes (including away-and-back), navigation/layout changes, or uncertain delivery require **Recover Transcript / Retry Audio… → Copy Text**. It never activates an old window, overwrites the clipboard merely because focus changed, or auto-sends text.
+- Recovery audio is stored privately in `~/Library/Application Support/DiscordVoiceHotkey/SpeechRecovery/` until **Copy Text** or **Discard Audio and Transcript**. Failed requests can be retried manually, including after relaunch. Retry results always require Copy. Text stays in memory only; after quitting, retry the retained audio. Successful automatic pastes also retain explicit Copy recovery, because a posted keyboard event does not prove that the target consumed it.
+- There are no transcript/request logs and no automatic retries. The server forwards audio to an undocumented ChatGPT subscription transcription backend; audio is **not local-only**. Availability, retention, model identity and subscription accounting are not guaranteed. No prompts or conversation context are sent.
 
-**Groq Whisper API** is an optional cloud fallback when the Hermes host cannot run a local model or minimum latency matters more than local processing. Add your `GROQ_API_KEY` through Hermes setup, then select Groq:
-
-```bash
-hermes config set stt.enabled true
-hermes config set stt.provider groq
-```
-
-Use `hermes tools` to install or configure voice dependencies and credentials. See the official [Hermes Voice & TTS documentation](https://hermes-agent.nousresearch.com/docs/user-guide/features/tts) for all supported engines, including OpenAI, Mistral, xAI, ElevenLabs, and DeepInfra.
+See [Private speech endpoint](docs/private-speech-endpoint.md) for the wire contract, owner-only identity check and deployment boundaries. This default private service is not available to arbitrary users of this public app; other operators must deploy their own authorized server and change the URL.
 
 ## Permissions
 
