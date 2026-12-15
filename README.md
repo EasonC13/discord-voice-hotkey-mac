@@ -69,6 +69,17 @@ The maintainer's current route is the private subscription-backed service descri
 
 See [Private speech endpoint](docs/private-speech-endpoint.md) for the wire contract, owner-only identity check and deployment boundaries. This default private service is not available to arbitrary users of this public app; other operators must deploy their own authorized server and change the URL.
 
+## Private HTTP repair (v2.5.3)
+
+Fixes native URLSession error **-1022 (App Transport Security requires a secure connection)**
+for the existing private Tailscale server. The default URL is unchanged; no server
+setting change is needed. Only literal `100.64.0.0/10` HTTP receives an ATS exception,
+not public HTTP, local hostnames or arbitrary loads. HTTPS certificate validation
+and redirect refusal remain unchanged. Input-lease diagnostics now identify which
+safe prerequisite failed without recording input contents. An unsupported target
+still requires explicit **Copy Text**; this release does not claim the user's Mac
+paste target was repaired. [Evidence and limitations](docs/v2.5.3-transport-acceptance.md).
+
 ## Quiet operation and diagnostics (v2.5.2)
 
 There are **no hover tooltips, first-launch help windows, automatic error alerts,

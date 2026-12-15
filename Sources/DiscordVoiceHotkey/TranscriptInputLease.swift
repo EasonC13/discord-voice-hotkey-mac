@@ -17,38 +17,60 @@ final class TranscriptInputLease {
     private(set) var invalidated = false
 
     private init?(application: NSRunningApplication) {
-        guard AXIsProcessTrusted(), let launched = application.launchDate else {
+        guard AXIsProcessTrusted() else {
             Diagnostics.shared.record(.target, .accessibilityDenied); return nil
+        }
+        guard let launched = application.launchDate else {
+            Diagnostics.shared.record(.target, .targetApplicationUnavailable); return nil
         }
         pid = application.processIdentifier
         self.launched = launched
         app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.15)
-        guard let window = Self.element(app, kAXFocusedWindowAttribute),
-              let input = Self.element(app, kAXFocusedUIElementAttribute),
-              let role = Self.attribute(input, kAXRoleAttribute) as? String,
-              [kAXTextAreaRole, kAXTextFieldRole].contains(role),
-              Self.attribute(input, kAXSubroleAttribute) as? String != kAXSecureTextFieldSubrole,
-              let inputWindow = Self.element(input, kAXWindowAttribute), CFEqual(window, inputWindow),
-              let value = Self.attribute(input, kAXValueAttribute) as? String,
-              let selection = Self.selection(input) else {
-            Diagnostics.shared.record(.target, .targetChangedOrUnsupported); return nil
+        guard let window = Self.element(app, kAXFocusedWindowAttribute) else {
+            Diagnostics.shared.record(.target, .targetWindowUnavailable); return nil
+        }
+        guard let input = Self.element(app, kAXFocusedUIElementAttribute) else {
+            Diagnostics.shared.record(.target, .targetInputUnavailable); return nil
+        }
+        guard let role = Self.attribute(input, kAXRoleAttribute) as? String,
+              [kAXTextAreaRole, kAXTextFieldRole].contains(role) else {
+            Diagnostics.shared.record(.target, .targetRoleUnsupported); return nil
+        }
+        guard Self.attribute(input, kAXSubroleAttribute) as? String != kAXSecureTextFieldSubrole else {
+            Diagnostics.shared.record(.target, .targetSecureInput); return nil
+        }
+        guard let inputWindow = Self.element(input, kAXWindowAttribute), CFEqual(window, inputWindow) else {
+            Diagnostics.shared.record(.target, .targetWindowMismatch); return nil
+        }
+        guard let value = Self.attribute(input, kAXValueAttribute) as? String else {
+            Diagnostics.shared.record(.target, .targetValueUnavailable); return nil
+        }
+        guard let selection = Self.selection(input) else {
+            Diagnostics.shared.record(.target, .targetSelectionUnavailable); return nil
         }
         self.window = window
         self.input = input
         initialValue = value
         initialSelection = selection
         var observer: AXObserver?
-        guard AXObserverCreate(pid, { _, _, _, pointer in
+        let observerResult = AXObserverCreate(pid, { _, _, _, pointer in
             guard let pointer else { return }
             Unmanaged<TranscriptInputLease>.fromOpaque(pointer).takeUnretainedValue().invalidated = true
-        }, &observer) == .success, let observer else { return nil }
+        }, &observer)
+        guard observerResult == .success, let observer else {
+            Diagnostics.shared.record(.target, .targetObserverUnavailable, code: Int(observerResult.rawValue))
+            return nil
+        }
         self.observer = observer
         let pointer = Unmanaged.passUnretained(self).toOpaque()
-        var observations: [(AXUIElement, String)] = [
-            (app, kAXFocusedWindowChangedNotification), (app, kAXFocusedUIElementChangedNotification),
-            (input, kAXValueChangedNotification), (input, kAXSelectedTextChangedNotification),
-            (window, kAXUIElementDestroyedNotification), (window, kAXTitleChangedNotification)
+        var observations: [(AXUIElement, String, DiagnosticOutcome)] = [
+            (app, kAXFocusedWindowChangedNotification, .targetFocusObservationUnsupported),
+            (app, kAXFocusedUIElementChangedNotification, .targetFocusObservationUnsupported),
+            (input, kAXValueChangedNotification, .targetValueObservationUnsupported),
+            (input, kAXSelectedTextChangedNotification, .targetSelectionObservationUnsupported),
+            (window, kAXUIElementDestroyedNotification, .targetWindowObservationUnsupported),
+            (window, kAXTitleChangedNotification, .targetWindowObservationUnsupported)
         ]
         // Web navigation/channel changes may reuse the same input node. Require
         // browser layout/load observation; unsupported AX means explicit Copy.
@@ -56,15 +78,16 @@ final class TranscriptInputLease {
         for _ in 0..<20 {
             guard let parent = Self.element(ancestor, kAXParentAttribute) else { break }
             if Self.attribute(parent, kAXRoleAttribute) as? String == "AXWebArea" {
-                observations.append((parent, "AXLayoutComplete"))
-                observations.append((parent, "AXLoadComplete"))
+                observations.append((parent, "AXLayoutComplete", .targetWebObservationUnsupported))
+                observations.append((parent, "AXLoadComplete", .targetWebObservationUnsupported))
                 break
             }
             ancestor = parent
         }
-        for (element, name) in observations {
-            guard AXObserverAddNotification(observer, element, name as CFString, pointer) == .success else {
-                Diagnostics.shared.record(.target, .targetChangedOrUnsupported)
+        for (element, name, rejection) in observations {
+            let result = AXObserverAddNotification(observer, element, name as CFString, pointer)
+            guard result == .success else {
+                Diagnostics.shared.record(.target, rejection, code: Int(result.rawValue))
                 invalidated = true
                 return nil
             }
@@ -77,7 +100,11 @@ final class TranscriptInputLease {
 
     static func capture() -> TranscriptInputLease? {
         guard let application = NSWorkspace.shared.frontmostApplication,
-              application.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return nil }
+              application.processIdentifier != ProcessInfo.processInfo.processIdentifier else {
+            Diagnostics.shared.record(.target, .targetApplicationUnavailable)
+            Diagnostics.shared.record(.target, .noTargetLease)
+            return nil
+        }
         let lease = TranscriptInputLease(application: application)
         Diagnostics.shared.record(.target, lease == nil ? .noTargetLease : .accepted)
         return lease
