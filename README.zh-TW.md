@@ -16,7 +16,7 @@
 2. 將 **Discord Voice Hotkey.app** 拖入 **Applications** 捷徑。
 3. 從「應用程式」開啟 App。
    - 發布版採用 ad-hoc 簽署，但未經 Apple 公證。第一次啟動時，可能需要對 App 按右鍵並選擇「打開」。
-4. macOS 詢問時，允許使用**麥克風**與**輔助使用**權限。
+4. 從選單列選單選擇 **Enable Microphone…** 與 **Enable Accessibility…** 授權。啟動不會自動要求權限；麥克風首次授權的系統提示由 macOS 管理，授權後回到輸入框再開始錄音。
 
 不需要安裝 Homebrew、Hammerspoon、FFmpeg，也不需要在背景執行終端機程序。
 
@@ -35,7 +35,7 @@ App 先透過 AVFoundation 錄音，再使用 macOS 內建的 `afconvert` 與本
 
 按 `Control + E`（英文字母 E），或選單中的 **Cancel Recording**，即可在任何錄音長度下停止並丟棄當次錄音，不貼上、不送出，且保持待命。必須再按 `Control + R` 才會重新開始錄音；再次按下則正常完成。待命時按 Ctrl+E 不會變動剪貼簿，長按快捷鍵不會重複觸發。
 
-Ctrl+E／Ctrl+T 保留給取消／轉錄，不能設為錄音快捷鍵。若已儲存的錄音快捷鍵與其衝突，App 會顯示衝突並停用所有快捷鍵，直到你選擇其他錄音快捷鍵；不會覆寫設定。Ctrl+1 不再保留或作為取消快捷鍵註冊；其他自訂錄音快捷鍵保持不變。
+Ctrl+E／Ctrl+T 保留給取消／轉錄，不能設為錄音快捷鍵。若已儲存的錄音快捷鍵與其衝突，App 會將衝突記錄在本機診斷（不彈窗），並停用所有快捷鍵，直到你選擇其他錄音快捷鍵；不會覆寫設定。Ctrl+1 不再保留或作為取消快捷鍵註冊；其他自訂錄音快捷鍵保持不變。
 
 ### 自訂快捷鍵
 
@@ -68,6 +68,27 @@ Ctrl+E／Ctrl+T 保留給取消／轉錄，不能設為錄音快捷鍵。若已�
 - 不記錄逐字稿／請求內容、不自動重試。伺服器將音訊轉送至未公開承諾的 ChatGPT 訂閱轉錄介面，**不是完全本機處理**；可用性、留存期限、實際模型與訂閱計量皆無保證。不傳送提示詞或對話上下文。
 
 端點格式、擁有者身分驗證與部署邊界見 [Private speech endpoint](docs/private-speech-endpoint.md)。預設私有服務不是提供給任意公開下載者；其他使用者須部署自己的合法授權伺服器並修改 URL。
+
+## 安靜操作與診斷（v2.5.2）
+
+啟動、錄音、取消、轉錄及錯誤不會自動顯示提示、彈窗、通知或搶焦點；滑鼠停在圖示上也沒有 tooltip，首次啟動不再顯示說明視窗。錄音時仍會改變麥克風圖示。狀態只在你主動開啟的選單中呈現；**Show / Copy / Export Diagnostics**、設定與復原視窗僅由明確選單操作開啟。麥克風未授權時快捷鍵安靜失敗，請從權限選單授權再錄音。音訊貼上不會切回舊 App；若原目標已不在前景，會跳過貼上與送出。Ctrl+R 音訊自動送出、Ctrl+T 只貼文字不按 Enter、Ctrl+E 取消與剪貼簿保護保持不變。
+
+跨重啟保留最近 **256 筆純中繼資料**（封閉的階段／結果代碼與數字錯誤碼），不記錄語音、逐字稿、憑證、URL、AX 值或剪貼簿內容，不自動上傳。本機日誌：
+
+```text
+~/Library/Application Support/DiscordVoiceHotkey/Diagnostics/events.json
+```
+
+不開視窗即可讀取：
+
+```bash
+"/Applications/Discord Voice Hotkey.app/Contents/MacOS/DiscordVoiceHotkey" --diagnostics
+cat "$HOME/Library/Application Support/DiscordVoiceHotkey/Diagnostics/events.json"
+```
+
+磁碟寫入失敗可使用 **Copy Diagnostics** 複製仍在記憶體中的紀錄。啟動時的 `hotkeyAudio failed code=1` 表示已儲存快捷鍵與保留按鍵衝突，請選 **Change Shortcut…**。轉錄失敗仍可透過 **Recover Transcript / Retry Audio…** 取回文字／重試音檔，不會自動跳出視窗。
+
+macOS 自己的安全提示無法由 App 保證隱藏，包括首次開啟的 Gatekeeper、從權限選單要求的麥克風授權、系統設定的輔助使用權限，以及私有端點可能需要的區域網路授權。不會繞過系統權限。使用者 Mac 上的實體 Ctrl+T 開始／停止與目標實際文字插入仍待驗證，CI 不代表已完成。
 
 ## 權限
 

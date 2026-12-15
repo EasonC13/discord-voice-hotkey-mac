@@ -27,6 +27,22 @@ if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--diagnostics-
     } catch { exit(3) }
 }
 
+if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--quiet-smoke" {
+    _ = NSApplication.shared
+    NSApp.setActivationPolicy(.accessory)
+    do {
+        try AppDelegate.quietSmoke(logURL: URL(fileURLWithPath: CommandLine.arguments[2]))
+        print("Packaged quiet launch/error/focus smoke passed")
+        exit(0)
+    } catch { exit(4) }
+}
+
+// Read-only CLI: does not create AppKit UI, open the mic or change the clipboard.
+if CommandLine.arguments.count == 2, CommandLine.arguments[1] == "--diagnostics" {
+    print(Diagnostics.shared.text)
+    exit(0)
+}
+
 let application = NSApplication.shared
 let delegate = AppDelegate()
 application.delegate = delegate

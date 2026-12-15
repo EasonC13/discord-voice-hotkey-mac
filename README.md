@@ -16,7 +16,7 @@ Download the latest DMG from [GitHub Releases](https://github.com/EasonC13/disco
 2. Drag **Discord Voice Hotkey.app** into the **Applications** shortcut.
 3. Open the app from Applications.
    - Releases are ad-hoc signed but not Apple-notarized. On first launch, you may need to right-click the app and choose **Open**.
-4. Allow **Microphone** and **Accessibility** access when macOS asks.
+4. Open the menu bar menu and choose **Enable Microphone…** and **Enable Accessibility…** to grant permissions. Launch never requests them automatically. Microphone first-use authorization is a macOS-owned prompt; return to the input and start recording after granting access.
 
 No Homebrew, Hammerspoon, FFmpeg, or background terminal process is required.
 
@@ -35,7 +35,7 @@ The app records through AVFoundation, then uses macOS's built-in `afconvert` and
 
 Press `Control + E` (letter E) (or choose **Cancel Recording** in the menu) to stop and discard only the current recording, at any duration. Nothing is pasted or sent and the app stays idle. Press `Control + R` explicitly to start a fresh recording; press it again to finish normally. Ctrl+E while idle does nothing, including leaving the clipboard untouched. Held keys do not repeat actions.
 
-Ctrl+E and Ctrl+T are reserved: choosing either as an audio shortcut is rejected. If an older saved audio shortcut conflicts, the app reports the conflict and leaves all hotkeys disabled until you choose a different audio shortcut; it does not overwrite your saved setting or silently steal the binding. Other custom audio shortcuts are unchanged. Ctrl+1 is no longer reserved or registered as a cancellation shortcut.
+Ctrl+E and Ctrl+T are reserved: choosing either as an audio shortcut is rejected. If an older saved audio shortcut conflicts, the app records the conflict in local diagnostics (without a popup) and leaves all hotkeys disabled until you choose a different audio shortcut; it does not overwrite your saved setting or silently steal the binding. Other custom audio shortcuts are unchanged. Ctrl+1 is no longer reserved or registered as a cancellation shortcut.
 
 ### Custom shortcut
 
@@ -68,6 +68,49 @@ The maintainer's current route is the private subscription-backed service descri
 - There are no transcript/request logs and no automatic retries. The server forwards audio to an undocumented ChatGPT subscription transcription backend; audio is **not local-only**. Availability, retention, model identity and subscription accounting are not guaranteed. No prompts or conversation context are sent.
 
 See [Private speech endpoint](docs/private-speech-endpoint.md) for the wire contract, owner-only identity check and deployment boundaries. This default private service is not available to arbitrary users of this public app; other operators must deploy their own authorized server and change the URL.
+
+## Quiet operation and diagnostics (v2.5.2)
+
+There are **no hover tooltips, first-launch help windows, automatic error alerts,
+notifications or focus activation** during launch, recording, cancellation or
+transcription. Failure never opens a modal dialog. The mic icon still changes
+while recording. Status and permission information appears only inside the menu
+you open; **Show / Copy / Export Diagnostics**, settings and recovery windows are
+explicit menu actions. Recording requires already-granted mic permission; an
+ungranted hotkey attempt fails quietly rather than opening a permission prompt.
+Audio delivery never brings an old app forward: if its original target is no
+longer frontmost, paste/send is skipped. Ctrl+R audio auto-send, Ctrl+T text-only
+(no Enter), Ctrl+E cancellation and clipboard safeguards otherwise remain intact.
+
+Diagnostics retain the latest **256 metadata-only events** across relaunches,
+with closed stage/outcome names and numeric codes, not speech, credentials,
+URLs, AX values or clipboard contents. Nothing is uploaded automatically.
+The exact persistent file is:
+
+```text
+~/Library/Application Support/DiscordVoiceHotkey/Diagnostics/events.json
+```
+
+Read it without opening any window:
+
+```bash
+"/Applications/Discord Voice Hotkey.app/Contents/MacOS/DiscordVoiceHotkey" --diagnostics
+# Or inspect the bounded JSON file directly:
+cat "$HOME/Library/Application Support/DiscordVoiceHotkey/Diagnostics/events.json"
+```
+
+Use **Copy Diagnostics** if disk persistence fails; in-memory evidence remains.
+A startup `hotkeyAudio failed code=1` records a reserved saved binding: choose
+**Change Shortcut…**. Recording/stop/recovery failures are also recorded without
+blocking the next attempt. **Recover Transcript / Retry Audio…** remains the
+explicit route for retained transcription audio and text.
+
+macOS-owned security dialogs cannot be suppressed by this app: Gatekeeper on
+first open, microphone authorization requested from the permission menu,
+Accessibility in System Settings, and potentially Local Network access when
+using a private endpoint. The app neither bypasses permissions nor promises to
+hide OS privacy UI. Physical Ctrl+T start/stop and actual target text insertion
+still require verification on the user's Mac; CI does not prove them.
 
 ## Permissions
 

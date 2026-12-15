@@ -47,6 +47,7 @@ hdiutil detach "$MOUNT_POINT" -quiet
 codesign --verify --deep --strict --verbose=2 "$INSTALLED_APP"
 python3 "$ROOT/tests/test_private_speech_endpoint.py"
 python3 "$ROOT/tests/packaged_speech_http.py" "$INSTALLED_APP/Contents/MacOS/DiscordVoiceHotkey"
+python3 "$ROOT/tests/packaged_quiet.py" "$INSTALLED_APP/Contents/MacOS/DiscordVoiceHotkey"
 python3 "$ROOT/tests/packaged_diagnostics.py" "$INSTALLED_APP/Contents/MacOS/DiscordVoiceHotkey"
 open "$INSTALLED_APP"
 

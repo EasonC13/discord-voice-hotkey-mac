@@ -3,6 +3,12 @@ import DiscordVoiceHotkeyCore
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let runtime = MacRecordingRuntime()
+    private let log: Diagnostics
+
+    init(log: Diagnostics = .shared) {
+        self.log = log
+        super.init()
+    }
     private lazy var speechJobs = SpeechJobs(runtime: runtime)
     private lazy var machine = RecordingSessionMachine(runtime: runtime, transcribe: { [weak self] url in
         self?.transcribe(url)
@@ -34,20 +40,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
-        Diagnostics.shared.record(.app, .started)
+        log.record(.app, .started)
         runtime.setAutomaticSendEnabled(automaticSendEnabled)
         configureStatusItem()
         speechJobs.onChange = { [weak self] in self?.refreshMenu() }
         // Reject a saved collision without rewriting it or silently stealing it.
         if !isReserved(hotKeyConfiguration) {
-            registerHotKey(hotKeyConfiguration, showErrorOnFailure: true)
+            registerHotKey(hotKeyConfiguration)
             registerCancelHotKey()
             registerTextHotKey()
         } else {
-            showError("Your saved audio shortcut conflicts with Ctrl+E (Cancel) or Ctrl+T (Transcribe). Hotkeys are disabled. Choose a different audio shortcut from Change Shortcut. Your saved setting has not been overwritten.")
+            recordFailure(.hotkeyAudio, code: 1)
         }
-        runtime.requestInitialPermissions()
-        showFirstLaunchHelpIfNeeded()
+        // Permissions and all windows are explicit menu actions only.
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -155,7 +160,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func toggle(delivery: RecordingDelivery) {
         let wasRecording = machine.isRecording
-        Diagnostics.shared.record(wasRecording ? (delivery == .text ? .stopText : .stopAudio) : .recording, .requested)
+        log.record(wasRecording ? (delivery == .text ? .stopText : .stopAudio) : .recording, .requested)
         let lease = wasRecording ? transcriptLease : TranscriptInputLease.capture()
         do {
             if !wasRecording { transcriptLease = lease }
@@ -165,15 +170,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             updateStatusAppearance()
             refreshMenu()
         } catch {
-            Diagnostics.shared.record(wasRecording ? (delivery == .text ? .stopText : .stopAudio) : .recording, .failed, code: (error as NSError).code)
+            log.record(wasRecording ? (delivery == .text ? .stopText : .stopAudio) : .recording, .failed, code: (error as NSError).code)
             updateStatusAppearance()
             refreshMenu()
-            showError(error.localizedDescription)
+            // Failure is already recorded above; never open UI here.
         }
     }
 
     @objc private func cancelRecording() {
-        Diagnostics.shared.record(.recording, .cancelled)
+        log.record(.recording, .cancelled)
         transcriptLease = nil
         machine.cancel()
         updateStatusAppearance()
@@ -190,7 +195,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             textHotKey = try GlobalHotKey(configuration: HotKeyConfiguration(
                 keyCode: 17, carbonModifiers: 4096, displayName: "⌃T"
             ), stage: .hotkeyText) { [weak self] in self?.toggleTextRecording() }
-        } catch { showError(error.localizedDescription) }
+        } catch { recordFailure(.hotkeyText, code: (error as NSError).code) }
     }
 
     private func transcribe(_ audio: URL) {
@@ -200,7 +205,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self?.recordingGeneration == generation && self?.machine.isRecording == false
             }
         } catch {
-            showError("Could not save audio for transcription. The recording is still in the recording cache. Free disk space before quitting.")
+            recordFailure(.recovery, code: (error as NSError).code)
         }
     }
 
@@ -234,7 +239,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let value = input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
             _ = try SpeechEndpoint.validate(value)
             UserDefaults.standard.set(value, forKey: "speechServerURL")
-        } catch { showError(error.localizedDescription) }
+        } catch { recordFailure(.app, code: (error as NSError).code) }
     }
 
     private func registerCancelHotKey() {
@@ -242,7 +247,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             cancelHotKey = try GlobalHotKey(configuration: HotKeyConfiguration(
                 keyCode: CancelShortcut.keyCode, carbonModifiers: CancelShortcut.modifiers, displayName: "⌃E"
             ), stage: .hotkeyCancel) { [weak self] in self?.cancelRecording() }
-        } catch { showError(error.localizedDescription) }
+        } catch { recordFailure(.hotkeyCancel, code: (error as NSError).code) }
     }
 
     @objc private func changeShortcut() {
@@ -303,13 +308,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         refreshMenu()
     }
 
-    private func registerHotKey(_ configuration: HotKeyConfiguration, showErrorOnFailure: Bool) {
+    private func registerHotKey(_ configuration: HotKeyConfiguration) {
         do {
             hotKey = try GlobalHotKey(configuration: configuration) { [weak self] in
                 self?.toggleRecording()
             }
         } catch {
-            if showErrorOnFailure { showError(error.localizedDescription) }
+            recordFailure(.hotkeyAudio, code: (error as NSError).code)
         }
     }
 
@@ -321,13 +326,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         button.contentTintColor = StatusIconPolicy.usesExplicitTint(isRecording: machine.isRecording)
             ? .systemRed
             : nil
-        button.toolTip = machine.isRecording
-            ? "Recording… \(hotKeyConfiguration.displayName): audio; ⌃T: text only; ⌃E: cancel"
-            : "Press \(hotKeyConfiguration.displayName) or ⌃T to record"
+        button.toolTip = nil
     }
 
     private func refreshMenu() {
-        diagnosticStatusItem?.title = Diagnostics.shared.persistenceFailed ? "⚠ Diagnostics persistence failed — use Copy Diagnostics" : speechJobs.status
+        diagnosticStatusItem?.title = log.persistenceFailed ? "⚠ Diagnostics persistence failed — use Copy Diagnostics" : speechJobs.status
         recoveryItem?.title = "Recover Transcript / Retry Audio (\(speechJobs.availableCount))…"
         recoveryItem?.isEnabled = speechJobs.availableCount > 0
         transcriptionItem?.title = machine.isRecording ? "Stop and Transcribe  ⌃T" : "Start Recording  ⌃T"
@@ -349,31 +352,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             : "⚠ Enable Accessibility…"
     }
 
-    private func showFirstLaunchHelpIfNeeded() {
-        let key = "didShowFirstLaunchHelp"
-        guard !UserDefaults.standard.bool(forKey: key) else { return }
-        UserDefaults.standard.set(true, forKey: key)
-
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
-            guard let self else { return }
-            let alert = NSAlert()
-            alert.messageText = "Discord Voice Hotkey is ready"
-            alert.informativeText = "The microphone icon now lives in your menu bar.\n\nPress \(self.hotKeyConfiguration.displayName) or Ctrl+T to record. Stop with your audio shortcut to paste the attachment, or Ctrl+T to transcribe and paste text only (no Enter). Ctrl+E discards the current recording. Configure Transcription Server URL from the menu; Tailscale is required for the default private service. Recover Transcript / Retry Audio keeps failed or uncertain results available for explicit Copy."
-            alert.alertStyle = .informational
-            alert.addButton(withTitle: "Got it")
-            NSApp.activate(ignoringOtherApps: true)
-            alert.runModal()
+    /// Packaged acceptance: real launch/collision and recovery-save failure,
+    /// followed by metadata-only error routing. No microphone or HTTP fixture.
+    static func quietSmoke(logURL: URL) throws {
+        let log = Diagnostics(file: logURL)
+        let controller = AppDelegate(log: log)
+        // Force an actual launch configuration failure without changing defaults.
+        controller.hotKeyConfiguration = HotKeyConfiguration(
+            keyCode: 17, carbonModifiers: 4096, displayName: "⌃T")
+        let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        controller.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+        controller.transcribe(logURL.deletingLastPathComponent().appendingPathComponent("missing-fixture.wav"))
+        for stage in [DiagnosticStage.recording, .stopAudio, .stopText, .hotkeyAudio, .hotkeyText, .hotkeyCancel, .network, .recovery] {
+            controller.recordFailure(stage, code: 503)
         }
+        controller.cancelRecording() // Idle cancel must remain idle.
+        controller.runtime.activateApplication(pid: nil) // Legacy hook cannot steal focus.
+        do {
+            try controller.runtime.pasteAudioFile(logURL)
+            throw NSError(domain: "QuietSmokeUnexpectedPaste", code: 1)
+        } catch MacRecordingRuntime.RuntimeError.targetChanged { }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.8))
+        guard !controller.machine.isRecording,
+              controller.statusItem.button?.toolTip == nil,
+              NSApp.modalWindow == nil,
+              !NSApp.windows.contains(where: { $0.isVisible && $0.canBecomeKey }),
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == frontmost,
+              log.events.contains(where: { $0.stage == .hotkeyAudio && $0.outcome == .failed && $0.code == 1 }),
+              log.events.contains(where: { $0.stage == .recovery && $0.outcome == .failed }),
+              Diagnostics(file: logURL).events.count == log.events.count else {
+            throw NSError(domain: "QuietSmoke", code: 1)
+        }
+        controller.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
+        NSStatusBar.system.removeStatusItem(controller.statusItem)
     }
 
-    private func showError(_ message: String) {
-        Diagnostics.shared.record(.app, .failed)
-        let alert = NSAlert()
-        alert.messageText = "Discord Voice Hotkey"
-        alert.informativeText = message
-        alert.alertStyle = .warning
-        alert.addButton(withTitle: "OK")
-        NSApp.activate(ignoringOtherApps: true)
-        alert.runModal()
+    private func recordFailure(_ stage: DiagnosticStage, code: Int? = nil) {
+        log.record(stage, .failed, code: code)
+        refreshMenu()
     }
+
 }

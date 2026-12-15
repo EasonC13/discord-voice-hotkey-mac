@@ -20,6 +20,8 @@ def test_control_r_is_the_default_shortcut() -> None:
 
 
 if __name__ == "__main__":
+    from test_quiet_ux import test_quiet_ux
+    test_quiet_ux()
     test_control_r_is_the_default_shortcut()
     hotkey = HOTKEY.read_text(encoding="utf-8")
     app = (ROOT / "Sources/DiscordVoiceHotkey/AppDelegate.swift").read_text(encoding="utf-8")

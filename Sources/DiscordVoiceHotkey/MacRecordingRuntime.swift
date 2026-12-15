@@ -13,6 +13,7 @@ final class MacRecordingRuntime: NSObject, RecordingSessionRuntime {
         case accessibilityPermission
         case pasteboardWrite
         case keyEventCreation
+        case targetChanged
 
         var errorDescription: String? {
             switch self {
@@ -28,6 +29,8 @@ final class MacRecordingRuntime: NSObject, RecordingSessionRuntime {
                 return "Accessibility access is required to paste into Discord."
             case .pasteboardWrite:
                 return "The audio file could not be placed on the clipboard."
+            case .targetChanged:
+                return "Audio paste skipped because the target changed."
             case .keyEventCreation:
                 return "The Command-V keyboard event could not be created."
             }
@@ -78,14 +81,6 @@ final class MacRecordingRuntime: NSObject, RecordingSessionRuntime {
         if !enabled {
             clearPendingAutomaticSend()
         }
-    }
-
-    func requestInitialPermissions() {
-        if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
-            AVCaptureDevice.requestAccess(for: .audio) { _ in }
-        }
-        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true]
-        _ = AXIsProcessTrustedWithOptions(options as CFDictionary)
     }
 
     func captureContext(at date: Date) -> RecordingContext {
@@ -198,19 +193,20 @@ final class MacRecordingRuntime: NSObject, RecordingSessionRuntime {
 
     func activateApplication(pid: Int32?) {
         pasteTargetApplicationPID = pid
-        guard let pid,
-              let application = NSRunningApplication(processIdentifier: pid) else { return }
-        application.activate(options: [.activateIgnoringOtherApps])
+        // Legacy protocol name: bind the audio target, never activate it.
+        // If focus moved, pasteAudioFile rejects delivery instead of stealing it.
     }
 
     func pasteAudioFile(_ url: URL) throws {
+        guard pasteTargetApplicationPID != nil,
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == pasteTargetApplicationPID else {
+            Diagnostics.shared.record(.paste, .targetChangedOrUnsupported)
+            throw RuntimeError.targetChanged
+        }
         guard accessibilityAuthorized else {
-            let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true]
-            _ = AXIsProcessTrustedWithOptions(options as CFDictionary)
+            Diagnostics.shared.record(.paste, .accessibilityDenied)
             throw RuntimeError.accessibilityPermission
         }
-
-        Thread.sleep(forTimeInterval: 0.2)
         let pasteboard = NSPasteboard.general
         clipboard.preparePaste(snapshot: captureClipboard(), changeCount: pasteboard.changeCount)
         pasteboard.clearContents()
@@ -302,6 +298,13 @@ final class MacRecordingRuntime: NSObject, RecordingSessionRuntime {
     }
 
     func openMicrophoneSettings() {
+        // macOS owns this first-use prompt. Launch and hotkey failures stay quiet.
+        if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
+            AVCaptureDevice.requestAccess(for: .audio) { allowed in
+                Diagnostics.shared.record(.recording, allowed ? .accepted : .failed)
+            }
+            return
+        }
         openSettings("x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")
     }
 
