@@ -103,6 +103,7 @@ final class MacRecordingRuntime: NSObject, RecordingSessionRuntime {
     }
 
     func startRecording() throws {
+        Diagnostics.shared.record(.recording, .requested)
         clearPendingAutomaticSend()
         guard microphoneAuthorized else { throw RuntimeError.microphonePermission }
 
@@ -125,6 +126,7 @@ final class MacRecordingRuntime: NSObject, RecordingSessionRuntime {
             recorder.prepareToRecord()
             guard recorder.record() else { throw RuntimeError.recorderStart }
             self.recorder = recorder
+            Diagnostics.shared.record(.recording, .started)
         } catch let error as RuntimeError {
             deleteRecording(at: url)
             throw error
@@ -139,6 +141,7 @@ final class MacRecordingRuntime: NSObject, RecordingSessionRuntime {
         let url = recorder.url
         recorder.stop()
         self.recorder = nil
+        Diagnostics.shared.record(.recording, cancel ? .cancelled : .stopped)
 
         if cancel {
             try? FileManager.default.removeItem(at: url)
@@ -154,26 +157,33 @@ final class MacRecordingRuntime: NSObject, RecordingSessionRuntime {
             try? FileManager.default.removeItem(at: url)
             return nil
         }
-        return RecordingOutputFinalizer().finalize(source: url)
+        let finalized = RecordingOutputFinalizer().finalize(source: url)
+        Diagnostics.shared.record(.recording, .finalized)
+        return finalized
     }
 
     /// Text delivery deliberately has no Return path and never activates a target.
     func pasteTranscript(_ text: String, lease: TranscriptInputLease, token: String) -> Bool {
-        guard lease.validate(), accessibilityAuthorized,
-              let source = CGEventSource(stateID: .combinedSessionState),
+        guard accessibilityAuthorized else { Diagnostics.shared.record(.paste, .accessibilityDenied); return false }
+        guard lease.validate() else { Diagnostics.shared.record(.paste, .targetChangedOrUnsupported); return false }
+        guard let source = CGEventSource(stateID: .combinedSessionState),
               let down = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: true),
-              let up = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: false) else { return false }
+              let up = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: false) else {
+            Diagnostics.shared.record(.paste, .eventCreationFailed); return false
+        }
         clearPendingAutomaticSend()
         let pasteboard = NSPasteboard.general
         clipboard.preparePaste(snapshot: captureClipboard(), changeCount: pasteboard.changeCount)
         pasteboard.clearContents()
         clipboard.didWrite(token: token, changeCount: pasteboard.changeCount)
         guard pasteboard.setString(text, forType: .string) else {
+            Diagnostics.shared.record(.paste, .clipboardWriteFailed)
             restoreClipboardNow(token: token)
             return false
         }
         clipboard.didWrite(token: token, changeCount: pasteboard.changeCount)
         guard lease.validate() else {
+            Diagnostics.shared.record(.paste, .targetChangedOrUnsupported)
             restoreClipboardNow(token: token)
             return false
         }
@@ -181,6 +191,7 @@ final class MacRecordingRuntime: NSObject, RecordingSessionRuntime {
         up.flags = .maskCommand
         down.postToPid(lease.pid)
         up.postToPid(lease.pid)
+        Diagnostics.shared.record(.paste, .dispatchedUnverified)
         restoreClipboardLater(token: token) {}
         return true
     }

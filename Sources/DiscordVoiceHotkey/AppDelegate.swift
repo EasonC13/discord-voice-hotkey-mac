@@ -11,6 +11,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var transcriptLease: TranscriptInputLease?
     private var recordingGeneration = UUID()
     private var recoveryItem: NSMenuItem?
+    private var diagnosticStatusItem: NSMenuItem?
+    private var diagnosticsWindow: DiagnosticsWindow?
     private var transcriptionItem: NSMenuItem?
     private var serverURL: String { UserDefaults.standard.string(forKey: "speechServerURL") ?? SpeechEndpoint.defaultURL }
     private var statusItem: NSStatusItem!
@@ -32,6 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        Diagnostics.shared.record(.app, .started)
         runtime.setAutomaticSendEnabled(automaticSendEnabled)
         configureStatusItem()
         speechJobs.onChange = { [weak self] in self?.refreshMenu() }
@@ -81,6 +84,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         recovery.target = self
         menu.addItem(recovery)
         recoveryItem = recovery
+        let status = NSMenuItem(title: "Ready", action: nil, keyEquivalent: "")
+        menu.addItem(status)
+        diagnosticStatusItem = status
+        for (title, action) in [("Show Diagnostics…", #selector(showDiagnostics)),
+                                ("Copy Diagnostics", #selector(copyDiagnostics)),
+                                ("Export Diagnostics…", #selector(exportDiagnostics))] {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = self
+            menu.addItem(item)
+        }
 
         shortcutItem = NSMenuItem(
             title: "Change Shortcut…",
@@ -142,6 +155,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func toggle(delivery: RecordingDelivery) {
         let wasRecording = machine.isRecording
+        Diagnostics.shared.record(wasRecording ? (delivery == .text ? .stopText : .stopAudio) : .recording, .requested)
         let lease = wasRecording ? transcriptLease : TranscriptInputLease.capture()
         do {
             if !wasRecording { transcriptLease = lease }
@@ -151,6 +165,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             updateStatusAppearance()
             refreshMenu()
         } catch {
+            Diagnostics.shared.record(wasRecording ? (delivery == .text ? .stopText : .stopAudio) : .recording, .failed, code: (error as NSError).code)
             updateStatusAppearance()
             refreshMenu()
             showError(error.localizedDescription)
@@ -158,6 +173,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func cancelRecording() {
+        Diagnostics.shared.record(.recording, .cancelled)
         transcriptLease = nil
         machine.cancel()
         updateStatusAppearance()
@@ -173,7 +189,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         do {
             textHotKey = try GlobalHotKey(configuration: HotKeyConfiguration(
                 keyCode: 17, carbonModifiers: 4096, displayName: "⌃T"
-            )) { [weak self] in self?.toggleTextRecording() }
+            ), stage: .hotkeyText) { [weak self] in self?.toggleTextRecording() }
         } catch { showError(error.localizedDescription) }
     }
 
@@ -189,6 +205,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func recoverSpeech() { speechJobs.presentRecovery(server: serverURL) }
+
+    private func diagnosticController() -> DiagnosticsWindow {
+        if let diagnosticsWindow { return diagnosticsWindow }
+        let controller = DiagnosticsWindow { [weak self] in
+            guard let self else { return "App unavailable" }
+            return self.machine.isRecording ? "Recording — Ctrl+T: stop/transcribe; Ctrl+R: audio; Ctrl+E: cancel" : self.speechJobs.status
+        }
+        diagnosticsWindow = controller
+        return controller
+    }
+    @objc private func showDiagnostics() { diagnosticController().present() }
+    @objc private func copyDiagnostics() { diagnosticController().copyDiagnostics() }
+    @objc private func exportDiagnostics() { diagnosticController().exportDiagnostics() }
 
     @objc private func changeSpeechServer() {
         let alert = NSAlert()
@@ -212,7 +241,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         do {
             cancelHotKey = try GlobalHotKey(configuration: HotKeyConfiguration(
                 keyCode: CancelShortcut.keyCode, carbonModifiers: CancelShortcut.modifiers, displayName: "⌃E"
-            )) { [weak self] in self?.cancelRecording() }
+            ), stage: .hotkeyCancel) { [weak self] in self?.cancelRecording() }
         } catch { showError(error.localizedDescription) }
     }
 
@@ -298,6 +327,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func refreshMenu() {
+        diagnosticStatusItem?.title = Diagnostics.shared.persistenceFailed ? "⚠ Diagnostics persistence failed — use Copy Diagnostics" : speechJobs.status
         recoveryItem?.title = "Recover Transcript / Retry Audio (\(speechJobs.availableCount))…"
         recoveryItem?.isEnabled = speechJobs.availableCount > 0
         transcriptionItem?.title = machine.isRecording ? "Stop and Transcribe  ⌃T" : "Start Recording  ⌃T"
@@ -337,6 +367,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func showError(_ message: String) {
+        Diagnostics.shared.record(.app, .failed)
         let alert = NSAlert()
         alert.messageText = "Discord Voice Hotkey"
         alert.informativeText = message

@@ -78,8 +78,12 @@ final class GlobalHotKey {
     private var pressGate = HotKeyPressGate()
     private static var nextID: UInt32 = 0
     private let identifierID: UInt32
+    private let stage: DiagnosticStage
+    private var releaseTimer: Timer?
+    private var loggedRepeat = false
 
-    init(configuration: HotKeyConfiguration, callback: @escaping () -> Void) throws {
+    init(configuration: HotKeyConfiguration, stage: DiagnosticStage = .hotkeyAudio, callback: @escaping () -> Void) throws {
+        self.stage = stage
         self.callback = callback
         Self.nextID += 1
         identifierID = Self.nextID
@@ -100,8 +104,16 @@ final class GlobalHotKey {
                     MemoryLayout<EventHotKeyID>.size, nil, &identifier) == noErr,
                     identifier.signature == OSType(0x4456484B),
                     identifier.id == hotKey.identifierID else { return OSStatus(eventNotHandledErr) }
-                if hotKey.pressGate.handle(isPressed: GetEventKind(event) == UInt32(kEventHotKeyPressed)) {
+                let pressed = GetEventKind(event) == UInt32(kEventHotKeyPressed)
+                if hotKey.pressGate.handle(isPressed: pressed) {
+                    hotKey.loggedRepeat = false
+                    Diagnostics.shared.record(hotKey.stage, .accepted)
                     DispatchQueue.main.async { hotKey.callback() }
+                } else if !pressed {
+                    Diagnostics.shared.record(hotKey.stage, .released)
+                } else if !hotKey.loggedRepeat {
+                    hotKey.loggedRepeat = true
+                    Diagnostics.shared.record(hotKey.stage, .repeatSuppressed)
                 }
                 return noErr
             },
@@ -127,9 +139,21 @@ final class GlobalHotKey {
             if let handlerRef { RemoveEventHandler(handlerRef) }
             throw RegistrationError.register(registerStatus)
         }
+        Diagnostics.shared.record(stage, .registered)
+        // Read only this registered shortcut's key state. No event tap, ordinary
+        // typing capture, timeout-based rearming or extra permission prompt.
+        let timer = Timer(timeInterval: 0.02, repeats: true) { [weak self] _ in
+            guard let self, self.pressGate.isHeld else { return }
+            let down = CGEventSource.keyState(.hidSystemState, key: CGKeyCode(configuration.keyCode))
+            self.pressGate.observePhysicalKey(isDown: down)
+            if !down { Diagnostics.shared.record(self.stage, .physicalRelease) }
+        }
+        releaseTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
     }
 
     deinit {
+        releaseTimer?.invalidate()
         if let hotKeyRef { UnregisterEventHotKey(hotKeyRef) }
         if let handlerRef { RemoveEventHandler(handlerRef) }
     }
