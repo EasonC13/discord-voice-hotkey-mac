@@ -165,6 +165,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             updateStatusAppearance()
             refreshMenu()
         } catch {
+            Diagnostics.shared.record(wasRecording ? (delivery == .text ? .stopText : .stopAudio) : .recording, .failed, code: (error as NSError).code)
             updateStatusAppearance()
             refreshMenu()
             showError(error.localizedDescription)

@@ -17,6 +17,16 @@ if CommandLine.arguments.count == 4, CommandLine.arguments[1] == "--speech-smoke
     dispatchMain()
 }
 
+if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--diagnostics-smoke" {
+    _ = NSApplication.shared
+    NSApp.setActivationPolicy(.accessory)
+    do {
+        try DiagnosticsWindow.smoke(exportURL: URL(fileURLWithPath: CommandLine.arguments[2]))
+        print("Native diagnostics UI/copy/export smoke passed")
+        exit(0)
+    } catch { exit(3) }
+}
+
 let application = NSApplication.shared
 let delegate = AppDelegate()
 application.delegate = delegate

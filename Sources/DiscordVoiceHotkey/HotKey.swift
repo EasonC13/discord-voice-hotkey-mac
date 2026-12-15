@@ -80,6 +80,7 @@ final class GlobalHotKey {
     private let identifierID: UInt32
     private let stage: DiagnosticStage
     private var releaseTimer: Timer?
+    private var loggedRepeat = false
 
     init(configuration: HotKeyConfiguration, stage: DiagnosticStage = .hotkeyAudio, callback: @escaping () -> Void) throws {
         self.stage = stage
@@ -105,10 +106,14 @@ final class GlobalHotKey {
                     identifier.id == hotKey.identifierID else { return OSStatus(eventNotHandledErr) }
                 let pressed = GetEventKind(event) == UInt32(kEventHotKeyPressed)
                 if hotKey.pressGate.handle(isPressed: pressed) {
+                    hotKey.loggedRepeat = false
                     Diagnostics.shared.record(hotKey.stage, .accepted)
                     DispatchQueue.main.async { hotKey.callback() }
-                } else {
-                    Diagnostics.shared.record(hotKey.stage, pressed ? .repeatSuppressed : .released)
+                } else if !pressed {
+                    Diagnostics.shared.record(hotKey.stage, .released)
+                } else if !hotKey.loggedRepeat {
+                    hotKey.loggedRepeat = true
+                    Diagnostics.shared.record(hotKey.stage, .repeatSuppressed)
                 }
                 return noErr
             },
@@ -139,7 +144,7 @@ final class GlobalHotKey {
         // typing capture, timeout-based rearming or extra permission prompt.
         let timer = Timer(timeInterval: 0.02, repeats: true) { [weak self] _ in
             guard let self, self.pressGate.isHeld else { return }
-            let down = CGEventSource.keyState(.combinedSessionState, key: CGKeyCode(configuration.keyCode))
+            let down = CGEventSource.keyState(.hidSystemState, key: CGKeyCode(configuration.keyCode))
             self.pressGate.observePhysicalKey(isDown: down)
             if !down { Diagnostics.shared.record(self.stage, .physicalRelease) }
         }

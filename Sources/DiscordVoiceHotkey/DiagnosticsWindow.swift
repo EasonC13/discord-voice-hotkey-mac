@@ -5,8 +5,10 @@ final class DiagnosticsWindow: NSWindowController {
     private let textView = NSTextView()
     private var timer: Timer?
     private let status: () -> String
+    private let log: Diagnostics
 
-    init(status: @escaping () -> String) {
+    init(log: Diagnostics = .shared, status: @escaping () -> String) {
+        self.log = log
         self.status = status
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 780, height: 480),
             styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
@@ -17,6 +19,9 @@ final class DiagnosticsWindow: NSWindowController {
         let scroll = NSScrollView(frame: NSRect(x: 16, y: 64, width: 748, height: 400))
         scroll.autoresizingMask = [.width, .height]
         scroll.hasVerticalScroller = true
+        textView.frame = scroll.contentView.bounds
+        textView.minSize = NSSize(width: 0, height: 400)
+        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         textView.isEditable = false
         textView.isSelectable = true
         textView.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
@@ -52,30 +57,60 @@ final class DiagnosticsWindow: NSWindowController {
         let os = ProcessInfo.processInfo.operatingSystemVersion
         return "Voice Hotkey \(version); macOS \(os.majorVersion).\(os.minorVersion).\(os.patchVersion)\n"
             + "Local, bounded metadata only (latest 256 events). No transcript, audio, credentials, URLs, input or clipboard contents. Nothing is uploaded automatically.\n"
-            + (Diagnostics.shared.persistenceFailed ? "WARNING: Log persistence failed; in-memory evidence is still available.\n" : "Logs persist locally across relaunches.\n")
-            + "Status: \(status())\n\n" + Diagnostics.shared.text
+            + (log.persistenceFailed ? "WARNING: Log persistence failed; in-memory evidence is still available.\n" : "Logs persist locally across relaunches.\n")
+            + "Status: \(status())\n\n" + log.text
     }
     private func refresh() { textView.string = report }
     @objc func copyDiagnostics() {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
-        if pasteboard.setString(report, forType: .string) { Diagnostics.shared.record(.diagnostics, .copied) }
+        if pasteboard.setString(report, forType: .string) { log.record(.diagnostics, .copied) }
     }
     @objc func exportDiagnostics() {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "Voice-Hotkey-Diagnostics.txt"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
-            try report.write(to: url, atomically: true, encoding: .utf8)
-            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
-            Diagnostics.shared.record(.diagnostics, .exported)
+            try export(to: url)
         } catch {
-            Diagnostics.shared.record(.diagnostics, .failed)
+            log.record(.diagnostics, .failed)
             let alert = NSAlert()
             alert.messageText = "Could not export diagnostics"
             alert.informativeText = "Choose another writable location or use Copy Diagnostics."
             alert.runModal()
         }
+    }
+    private func export(to url: URL) throws {
+        try report.write(to: url, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        log.record(.diagnostics, .exported)
+    }
+
+    /// Installed-bundle smoke uses the actual window, Copy action and export
+    /// writer with isolated synthetic metadata. No recording/HTTP is started.
+    static func smoke(exportURL: URL) throws {
+        let logURL = exportURL.deletingLastPathComponent().appendingPathComponent("events.json")
+        let log = Diagnostics(file: logURL)
+        log.record(.network, .httpResponse, code: 503)
+        let controller = DiagnosticsWindow(log: log, status: { "Synthetic diagnostic status" })
+        controller.present()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        guard controller.window?.isVisible == true, controller.textView.frame.width > 0,
+              controller.textView.string.contains("httpResponse code=503") else {
+            throw NSError(domain: "DiagnosticsSmoke", code: 1)
+        }
+        let beforeCopy = controller.report
+        controller.copyDiagnostics()
+        guard NSPasteboard.general.string(forType: .string) == beforeCopy else {
+            throw NSError(domain: "DiagnosticsSmoke", code: 2)
+        }
+        let beforeExport = controller.report
+        try controller.export(to: exportURL)
+        guard try String(contentsOf: exportURL, encoding: .utf8) == beforeExport,
+              Diagnostics(file: logURL).events.count == 3 else {
+            throw NSError(domain: "DiagnosticsSmoke", code: 3)
+        }
+        controller.window?.close()
     }
     deinit { timer?.invalidate() }
 }
