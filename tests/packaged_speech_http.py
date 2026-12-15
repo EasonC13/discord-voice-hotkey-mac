@@ -13,6 +13,28 @@ import wave
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 binary = sys.argv[1]
+# Do this BEFORE installing any loopback alias. macOS exempts loopback routes
+# from ATS, even with a 100.* alias: the old fixture masked the shipped -1022.
+# Exercise the real production POST in the signed app against its actual URL.
+# A hosted runner need not join the owner's private tailnet; an explicit native
+# reachability error proves ATS admission, NOT successful recognition.
+with tempfile.TemporaryDirectory() as directory:
+    fixture = pathlib.Path(directory) / 'synthetic.wav'
+    with wave.open(str(fixture), 'wb') as audio:
+        audio.setnchannels(1); audio.setsampwidth(2); audio.setframerate(16000)
+        audio.writeframes(b'\0\0' * 1600)
+    result = subprocess.run([binary, '--speech-probe', 'http://100.81.16.55:18778', str(fixture)],
+                            capture_output=True, text=True, timeout=165)
+    print('Real non-loopback tailnet URLSession probe:', result.returncode, result.stdout.strip(), flush=True)
+    assert 'code=-1022' not in result.stdout, 'ATS blocked the actual private URL'
+    if result.returncode:
+        assert result.returncode == 1, (result.returncode, result.stderr)
+        assert any('network transportError code=%d' % code in result.stdout
+                   for code in [-1001, -1003, -1004, -1005, -1006, -1009, -1018]) or \
+               'network httpResponse code=' in result.stdout, (result.stdout, result.stderr)
+        print('ATS admission PASS; real backend recognition NOT established on this runner', flush=True)
+    else:
+        print('Real backend returned a nonempty transcript to the packaged client', flush=True)
 address = '100.64.0.254'
 subprocess.run(['sudo', 'ifconfig', 'lo0', 'alias', address, '255.255.255.255'], check=True)
 received = []
