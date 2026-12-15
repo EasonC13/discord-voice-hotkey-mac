@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import DiscordVoiceHotkeyCore
 
 /// A short-lived, fail-closed focused-input lease. Notifications revoke authority
 /// even if the user switches away and back. No fallback to an app PID or title.
@@ -16,7 +17,9 @@ final class TranscriptInputLease {
     private(set) var invalidated = false
 
     private init?(application: NSRunningApplication) {
-        guard AXIsProcessTrusted(), let launched = application.launchDate else { return nil }
+        guard AXIsProcessTrusted(), let launched = application.launchDate else {
+            Diagnostics.shared.record(.target, .accessibilityDenied); return nil
+        }
         pid = application.processIdentifier
         self.launched = launched
         app = AXUIElementCreateApplication(pid)
@@ -28,7 +31,9 @@ final class TranscriptInputLease {
               Self.attribute(input, kAXSubroleAttribute) as? String != kAXSecureTextFieldSubrole,
               let inputWindow = Self.element(input, kAXWindowAttribute), CFEqual(window, inputWindow),
               let value = Self.attribute(input, kAXValueAttribute) as? String,
-              let selection = Self.selection(input) else { return nil }
+              let selection = Self.selection(input) else {
+            Diagnostics.shared.record(.target, .targetChangedOrUnsupported); return nil
+        }
         self.window = window
         self.input = input
         initialValue = value
@@ -59,6 +64,7 @@ final class TranscriptInputLease {
         }
         for (element, name) in observations {
             guard AXObserverAddNotification(observer, element, name as CFString, pointer) == .success else {
+                Diagnostics.shared.record(.target, .targetChangedOrUnsupported)
                 invalidated = true
                 return nil
             }
@@ -72,7 +78,9 @@ final class TranscriptInputLease {
     static func capture() -> TranscriptInputLease? {
         guard let application = NSWorkspace.shared.frontmostApplication,
               application.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return nil }
-        return TranscriptInputLease(application: application)
+        let lease = TranscriptInputLease(application: application)
+        Diagnostics.shared.record(.target, lease == nil ? .noTargetLease : .accepted)
+        return lease
     }
 
     func validate() -> Bool {

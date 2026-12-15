@@ -14,6 +14,7 @@ final class SpeechJobs {
     private var tasks: [UUID: Task<Void, Never>] = [:]
     private var stopped = false
     var onChange: (() -> Void)?
+    private(set) var status = "Ready"
     private let runtime: MacRecordingRuntime
     private let directory: URL
     var pendingCount: Int { tasks.count }
@@ -46,6 +47,8 @@ final class SpeechJobs {
         guard !stopped, let index = recoveries.firstIndex(where: { $0.id == id }), !recoveries[index].running else { return }
         recoveries[index].running = true
         let audio = recoveries[index].audio
+        status = "Transcribing — audio retained on this Mac"
+        Diagnostics.shared.record(.network, .submitted)
         tasks[id] = Task { @MainActor [self] in
             defer { tasks[id] = nil; onChange?() }
             do {
@@ -54,14 +57,33 @@ final class SpeechJobs {
                       let index = recoveries.firstIndex(where: { $0.id == id }) else { return }
                 recoveries[index].text = text
                 recoveries[index].running = false
-                if mayDeliver(), let lease, lease.validate(),
-                   runtime.pasteTranscript(text, lease: lease, token: id.uuidString) {
-                    // Keep explicit Copy recovery even after posting Cmd-V: posting
-                    // a key is not evidence that every target consumed the paste.
-                    onChange?()
+                Diagnostics.shared.record(.result, .available)
+                if !mayDeliver() {
+                    Diagnostics.shared.record(.paste, .staleRecording)
+                    status = "Text ready — paste skipped (new recording or explicit retry). Use Recover / Copy Text."
+                } else if let lease {
+                    if runtime.pasteTranscript(text, lease: lease, token: id.uuidString) {
+                        status = "Text ready — paste dispatched, insertion not verified. Recover / Copy Text is available."
+                    } else {
+                        status = "Text ready — paste rejected (target, permission or clipboard changed). Use Recover / Copy Text."
+                    }
+                } else {
+                    Diagnostics.shared.record(.paste, .noTargetLease)
+                    status = "Text ready — no verified text input. Use Recover / Copy Text."
                 }
+                onChange?()
             } catch {
                 if let index = recoveries.firstIndex(where: { $0.id == id }) { recoveries[index].running = false }
+                let outcome: DiagnosticOutcome
+                switch error as? SpeechError {
+                case .invalidServer?: outcome = .invalidServer
+                case .invalidAudio?: outcome = .invalidAudio
+                case .invalidResponse?: outcome = .invalidResponse
+                default: outcome = .unavailable
+                }
+                Diagnostics.shared.record(.network, outcome)
+                Diagnostics.shared.record(.recovery, .retained)
+                status = "Transcription failed (\(outcome.rawValue)) — audio retained. Open Diagnostics or Recover / Retry Audio."
             }
         }
         onChange?()
@@ -84,6 +106,7 @@ final class SpeechJobs {
                 let clipboard = NSPasteboard.general
                 clipboard.clearContents()
                 guard clipboard.setString(text, forType: .string) else { return }
+                Diagnostics.shared.record(.recovery, .copied)
                 discard(recovery)
             } else {
                 // Retry never inherits paste authority from an old target.
@@ -101,7 +124,10 @@ final class SpeechJobs {
         do {
             try FileManager.default.removeItem(at: recovery.audio)
             recoveries.removeAll { $0.id == recovery.id }
-        } catch { /* Retain the recovery if deletion failed. */ }
+        } catch {
+            Diagnostics.shared.record(.recovery, .failed)
+            status = "Could not discard recovery audio — retained on this Mac."
+        }
         onChange?()
     }
 

@@ -10,6 +10,12 @@ public enum CancelShortcut {
 public struct HotKeyPressGate {
     private var held = false
     public init() {}
+    public var isHeld: Bool { held }
+    /// Recover only after observed physical key-up, never a debounce timeout.
+    /// A held key stays gated even if Carbon repeats for minutes.
+    public mutating func observePhysicalKey(isDown: Bool) {
+        if !isDown { held = false }
+    }
     public mutating func handle(isPressed: Bool) -> Bool {
         if !isPressed { held = false; return false }
         guard !held else { return false }

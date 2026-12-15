@@ -44,6 +44,7 @@ private final class NoSpeechRedirects: NSObject, URLSessionTaskDelegate, @unchec
 public struct SpeechHTTPClient: Sendable {
     public init() {}
     public func transcribe(audio: URL, server: String) async throws -> String {
+        Diagnostics.shared.record(.network, .requested)
         let base = try SpeechEndpoint.validate(server)
         let size = try audio.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
         guard size > 0, size <= 25 * 1024 * 1024 else { throw SpeechError.invalidAudio }
@@ -74,6 +75,7 @@ public struct SpeechHTTPClient: Sendable {
         defer { session.invalidateAndCancel() }
         do {
             let (bytes, response) = try await session.bytes(for: request)
+            if let http = response as? HTTPURLResponse { Diagnostics.shared.record(.network, .httpResponse, code: http.statusCode) }
             guard let response = response as? HTTPURLResponse, response.statusCode == 200,
                   response.mimeType == "application/json" else { throw SpeechError.unavailable }
             var body = Data()
@@ -88,6 +90,10 @@ public struct SpeechHTTPClient: Sendable {
             return text
         } catch let error as SpeechError { throw error }
         catch is CancellationError { throw CancellationError() }
-        catch { throw SpeechError.unavailable }
+        catch {
+            // The numeric URL-loading error is safe; its description/userInfo can contain secrets.
+            Diagnostics.shared.record(.network, .transportError, code: (error as NSError).code)
+            throw SpeechError.unavailable
+        }
     }
 }
