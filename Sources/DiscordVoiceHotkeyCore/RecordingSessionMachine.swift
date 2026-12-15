@@ -2,11 +2,14 @@ import Foundation
 
 public enum RecordingSessionError: LocalizedError, Equatable {
     case noUsableAudio
+    case transcriptionUnavailable
 
     public var errorDescription: String? {
         switch self {
         case .noUsableAudio:
             return "No usable audio was recorded."
+        case .transcriptionUnavailable:
+            return "Transcription is unavailable. Audio was not sent or pasted."
         }
     }
 }
@@ -39,14 +42,18 @@ public protocol RecordingSessionRuntime: AnyObject {
     func restoreClipboardLater(token: String, completion: @escaping () -> Void)
 }
 
+public enum RecordingDelivery: Equatable { case audio, text }
+
 public final class RecordingSessionMachine {
+    private let transcribe: ((URL) -> Void)?
     private let runtime: RecordingSessionRuntime
     private var context: RecordingContext?
 
     public var isRecording: Bool { context != nil }
 
-    public init(runtime: RecordingSessionRuntime) {
+    public init(runtime: RecordingSessionRuntime, transcribe: ((URL) -> Void)? = nil) {
         self.runtime = runtime
+        self.transcribe = transcribe
     }
 
     /// Discard only the active recording; never start one or touch an older paste.
@@ -62,7 +69,7 @@ public final class RecordingSessionMachine {
         runtime.shutdownRecordingStorage()
     }
 
-    public func toggle(now: Date = Date()) throws {
+    public func toggle(delivery: RecordingDelivery = .audio, now: Date = Date()) throws {
         guard let activeContext = context else {
             let newContext = runtime.captureContext(at: now)
             do {
@@ -89,6 +96,13 @@ public final class RecordingSessionMachine {
             throw RecordingSessionError.noUsableAudio
         }
 
+        if delivery == .text {
+            guard let transcribe else { throw RecordingSessionError.transcriptionUnavailable }
+            // Mic and session admission are already released. Never activate a
+            // possibly stale application for a delayed network result.
+            transcribe(outputURL)
+            return
+        }
         runtime.activateApplication(pid: activeContext.frontmostApplicationPID)
         do {
             try runtime.pasteAudioFile(outputURL)

@@ -103,6 +103,7 @@ final class MacRecordingRuntime: NSObject, RecordingSessionRuntime {
     }
 
     func startRecording() throws {
+        clearPendingAutomaticSend()
         guard microphoneAuthorized else { throw RuntimeError.microphonePermission }
 
         let directory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
@@ -154,6 +155,34 @@ final class MacRecordingRuntime: NSObject, RecordingSessionRuntime {
             return nil
         }
         return RecordingOutputFinalizer().finalize(source: url)
+    }
+
+    /// Text delivery deliberately has no Return path and never activates a target.
+    func pasteTranscript(_ text: String, lease: TranscriptInputLease, token: String) -> Bool {
+        guard lease.validate(), accessibilityAuthorized,
+              let source = CGEventSource(stateID: .combinedSessionState),
+              let down = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: true),
+              let up = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: false) else { return false }
+        clearPendingAutomaticSend()
+        let pasteboard = NSPasteboard.general
+        clipboard.preparePaste(snapshot: captureClipboard(), changeCount: pasteboard.changeCount)
+        pasteboard.clearContents()
+        clipboard.didWrite(token: token, changeCount: pasteboard.changeCount)
+        guard pasteboard.setString(text, forType: .string) else {
+            restoreClipboardNow(token: token)
+            return false
+        }
+        clipboard.didWrite(token: token, changeCount: pasteboard.changeCount)
+        guard lease.validate() else {
+            restoreClipboardNow(token: token)
+            return false
+        }
+        down.flags = .maskCommand
+        up.flags = .maskCommand
+        down.postToPid(lease.pid)
+        up.postToPid(lease.pid)
+        restoreClipboardLater(token: token) {}
+        return true
     }
 
     func activateApplication(pid: Int32?) {

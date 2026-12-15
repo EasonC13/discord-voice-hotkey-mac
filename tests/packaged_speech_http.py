@@ -1,0 +1,51 @@
+"""Exercise the HTTP adapter inside the actual installed DMG executable.
+
+No provider credentials, live user audio, or external service is involved. A
+runner-local tailnet-range alias permits the exact production URL validation.
+"""
+import json
+import pathlib
+import subprocess
+import sys
+import tempfile
+import threading
+import wave
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+binary = sys.argv[1]
+address = '100.64.0.254'
+subprocess.run(['sudo', 'ifconfig', 'lo0', 'alias', address, '255.255.255.255'], check=True)
+received = []
+mode = 'ok'
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args): pass
+    def do_POST(self):
+        received.append((self.path, self.headers.get('Content-Type'),
+                         self.rfile.read(int(self.headers['Content-Length']))))
+        status = 302 if mode == 'redirect' else 503 if mode == 'error' else 200
+        self.send_response(status)
+        self.send_header('Content-Type', 'application/json')
+        if mode == 'redirect': self.send_header('Location', 'http://127.0.0.1:9/forbidden')
+        self.end_headers()
+        self.wfile.write(json.dumps({'text': '' if mode == 'empty' else 'Synthetic fixture transcript.'}).encode())
+server = HTTPServer((address, 0), Handler)
+thread = threading.Thread(target=server.serve_forever, daemon=True)
+thread.start()
+try:
+    with tempfile.TemporaryDirectory() as directory:
+        fixture = pathlib.Path(directory) / 'synthetic.wav'
+        with wave.open(str(fixture), 'wb') as audio:
+            audio.setnchannels(1); audio.setsampwidth(2); audio.setframerate(16000)
+            audio.writeframes(b'\0\0' * 1600)
+        url = 'http://%s:%d' % (address, server.server_port)
+        for mode in ['ok', 'error', 'empty', 'redirect']:
+            result = subprocess.run([binary, '--speech-smoke', url, str(fixture)], capture_output=True, timeout=30)
+            assert (result.returncode == 0) == (mode == 'ok'), (mode, result.returncode, result.stderr)
+            assert fixture.exists()
+        assert len(received) == 4
+        assert all(path == '/v1/audio/transcriptions' and content == 'audio/wav' and body == fixture.read_bytes()
+                   for path, content, body in received)
+        print('Packaged native HTTP: success, HTTP failure, empty transcript, redirect refusal, exact audio bytes PASS')
+finally:
+    server.shutdown(); server.server_close(); thread.join()
+    subprocess.run(['sudo', 'ifconfig', 'lo0', '-alias', address], check=True)
