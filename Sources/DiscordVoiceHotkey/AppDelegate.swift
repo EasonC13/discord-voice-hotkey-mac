@@ -244,7 +244,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func showAbout() {
         let alert = NSAlert()
         alert.messageText = "Discord Voice Hotkey"
-        alert.informativeText = "A native menu bar recorder for macOS.\n\nPress \(hotKeyConfiguration.displayName) to start recording, then press it again to paste an M4A audio attachment and send it automatically after 0.2 seconds."
+        alert.informativeText = "A native menu bar recorder for macOS.\n\nCtrl+R or Ctrl+T starts recording. Stop with your audio shortcut for an attachment, or Ctrl+T for transcription and text-only paste (no Enter). Ctrl+E cancels. Transcription uses your configured private server."
         alert.alertStyle = .informational
         alert.addButton(withTitle: "OK")
         NSApp.activate(ignoringOtherApps: true)
@@ -293,8 +293,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             ? .systemRed
             : nil
         button.toolTip = machine.isRecording
-            ? "Recording… Press \(hotKeyConfiguration.displayName) to stop, or ⌃E to cancel"
-            : "Press \(hotKeyConfiguration.displayName) to record"
+            ? "Recording… \(hotKeyConfiguration.displayName): audio; ⌃T: text only; ⌃E: cancel"
+            : "Press \(hotKeyConfiguration.displayName) or ⌃T to record"
     }
 
     private func refreshMenu() {
@@ -328,7 +328,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let self else { return }
             let alert = NSAlert()
             alert.messageText = "Discord Voice Hotkey is ready"
-            alert.informativeText = "The microphone icon now lives in your menu bar.\n\nPress \(self.hotKeyConfiguration.displayName) once to record and again to paste and automatically send the audio attachment. Press Ctrl+E to discard the current recording and remain idle; press the recording shortcut again to start fresh. You can change the shortcut or disable automatic sending from the menu bar."
+            alert.informativeText = "The microphone icon now lives in your menu bar.\n\nPress \(self.hotKeyConfiguration.displayName) or Ctrl+T to record. Stop with your audio shortcut to paste the attachment, or Ctrl+T to transcribe and paste text only (no Enter). Ctrl+E discards the current recording. Configure Transcription Server URL from the menu; Tailscale is required for the default private service. Recover Transcript / Retry Audio keeps failed or uncertain results available for explicit Copy."
             alert.alertStyle = .informational
             alert.addButton(withTitle: "Got it")
             NSApp.activate(ignoringOtherApps: true)

@@ -19,9 +19,9 @@
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>2.4.1</string>
+    <string>2.5.0</string>
     <key>CFBundleVersion</key>
-    <string>10</string>
+    <string>11</string>
     <key>LSMinimumSystemVersion</key>
     <string>13.0</string>
     <key>LSUIElement</key>
@@ -30,6 +30,13 @@
     <true/>
     <key>NSMicrophoneUsageDescription</key>
     <string>Discord Voice Hotkey records audio when you press your chosen shortcut.</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Connect to your configured private Tailscale transcription server.</string>
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsLocalNetworking</key>
+        <true/>
+    </dict>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
 </dict>

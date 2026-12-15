@@ -28,7 +28,7 @@ public enum SpeechEndpoint {
                   let number = Int(part), (0...255).contains(number), String(number) == part else { return nil }
             return number
         }
-        guard components.scheme == "http", numbers.count == 4,
+        guard components.scheme == "http", pieces.count == 4, numbers.count == 4,
               numbers[0] == 100, (64...127).contains(numbers[1]) else { throw SpeechError.invalidServer }
         return url
     }

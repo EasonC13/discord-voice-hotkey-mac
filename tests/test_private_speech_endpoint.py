@@ -45,6 +45,23 @@ class HTTPTests(unittest.TestCase):
             with self.assertRaises(urllib.error.HTTPError) as error:
                 urllib.request.urlopen(request)
             self.assertEqual(error.exception.code, 403)
+            error.exception.close()
+            self.assertEqual(len(calls), 1)
+            identity.update({'UserProfile': {'LoginName': 'owner@example.test'}, 'Node': {}})
+            for body, content, expected in [(b'', 'audio/wav', 413), (b'x', 'text/plain', 415)]:
+                bad = urllib.request.Request(url, data=body, headers={'Content-Type': content})
+                with self.assertRaises(urllib.error.HTTPError) as error:
+                    urllib.request.urlopen(bad)
+                self.assertEqual(error.exception.code, expected)
+                error.exception.close()
+            self.assertTrue(server.admission.acquire(False))
+            try:
+                with self.assertRaises(urllib.error.HTTPError) as error:
+                    urllib.request.urlopen(request)
+                self.assertEqual(error.exception.code, 429)
+                error.exception.close()
+            finally:
+                server.admission.release()
             self.assertEqual(len(calls), 1)
         finally:
             server.shutdown()
