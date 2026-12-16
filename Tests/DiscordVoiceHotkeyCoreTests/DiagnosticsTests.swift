@@ -3,6 +3,21 @@ import XCTest
 @testable import DiscordVoiceHotkeyCore
 
 final class DiagnosticsTests: XCTestCase {
+    func testTargetRejectionReasonsRoundTripWithoutAXContents() throws {
+        let reasons = ["targetApplicationUnavailable", "targetWindowUnavailable", "targetInputUnavailable",
+            "targetRoleUnsupported", "targetSecureInput", "targetWindowMismatch", "targetValueUnavailable",
+            "targetSelectionUnavailable", "targetObserverUnavailable", "targetFocusObservationUnsupported",
+            "targetValueObservationUnsupported", "targetSelectionObservationUnsupported",
+            "targetWindowObservationUnsupported", "targetWebObservationUnsupported"]
+        for reason in reasons {
+            let decoded = try JSONDecoder().decode(DiagnosticOutcome.self, from: Data("\"\(reason)\"".utf8))
+            XCTAssertEqual(decoded.rawValue, reason)
+        }
+        for raw in ["AXValue secret draft", "https://private.invalid", "AXRole custom"] {
+            XCTAssertThrowsError(try JSONDecoder().decode(DiagnosticOutcome.self, from: JSONEncoder().encode(raw)))
+        }
+    }
+
     func testPersistentBoundedTypedEventsAndPrivatePermissions() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

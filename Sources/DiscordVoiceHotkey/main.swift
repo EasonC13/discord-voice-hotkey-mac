@@ -3,16 +3,24 @@ import DiscordVoiceHotkeyCore
 
 // Package-level transport acceptance hook. Never opens the microphone, prints
 // a transcript, logs provider errors, or changes stored settings.
-if CommandLine.arguments.count == 4, CommandLine.arguments[1] == "--speech-smoke" {
+if CommandLine.arguments.count == 4, ["--speech-smoke", "--speech-probe"].contains(CommandLine.arguments[1]) {
     let server = CommandLine.arguments[2]
     let audio = URL(fileURLWithPath: CommandLine.arguments[3])
+    let fixtureMode = CommandLine.arguments[1] == "--speech-smoke"
+    let started = Date()
     Task.detached {
         do {
             let text = try await SpeechHTTPClient().transcribe(audio: audio, server: server)
-            guard text == "Synthetic fixture transcript." else { exit(2) }
+            guard !fixtureMode || text == "Synthetic fixture transcript." else { exit(2) }
             print("Packaged speech HTTP smoke passed")
             exit(0)
-        } catch { exit(1) }
+        } catch {
+            // Only closed labels/numeric codes, never an error description or transcript.
+            for event in Diagnostics.shared.events where event.stage == .network && event.date >= started {
+                print("network \(event.outcome.rawValue)" + (event.code.map { " code=\($0)" } ?? ""))
+            }
+            exit(1)
+        }
     }
     dispatchMain()
 }

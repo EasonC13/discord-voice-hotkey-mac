@@ -11,6 +11,11 @@ public enum DiagnosticOutcome: String, Codable {
     case noTargetLease, targetChangedOrUnsupported, staleRecording, clipboardWriteFailed
     case eventCreationFailed, accessibilityDenied, retained, copied, exported, discarded
     case invalidServer, invalidAudio, invalidResponse, unavailable
+    case targetApplicationUnavailable, targetWindowUnavailable, targetInputUnavailable
+    case targetRoleUnsupported, targetSecureInput, targetWindowMismatch, targetValueUnavailable
+    case targetSelectionUnavailable, targetObserverUnavailable, targetFocusObservationUnsupported
+    case targetValueObservationUnsupported, targetSelectionObservationUnsupported
+    case targetWindowObservationUnsupported, targetWebObservationUnsupported
 }
 public struct DiagnosticEvent: Codable {
     public let date: Date
