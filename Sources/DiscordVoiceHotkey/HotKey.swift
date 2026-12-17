@@ -77,7 +77,7 @@ final class GlobalHotKey {
     private let callback: () -> Void
     private var pressGate = HotKeyPressGate()
     private static var nextID: UInt32 = 0
-    private let identifierID: UInt32
+    let identifierID: UInt32
     private let stage: DiagnosticStage
     private var releaseTimer: Timer?
     private var loggedRepeat = false
