@@ -17,6 +17,45 @@ final class MicrophoneMuteTests: XCTestCase {
         }
     }
 
+    func testUnsupportedAndFailedWriteNeverClaimMute() {
+        let device = Device()
+        let controller = MicrophoneMuteController(backend: device)
+        device.supported = false
+        XCTAssertEqual(controller.toggle(), .unsupported)
+        XCTAssertTrue(device.writes.isEmpty)
+        device.supported = true; device.failWrite = true
+        XCTAssertEqual(controller.toggle(), .failed)
+        XCTAssertFalse(device.muted)
+    }
+
+    func testPreMutedInputIsNeverUnmuted() {
+        let device = Device(); device.muted = true
+        let controller = MicrophoneMuteController(backend: device)
+        XCTAssertEqual(controller.toggle(), .alreadyMuted)
+        XCTAssertEqual(controller.toggle(), .alreadyMuted)
+        XCTAssertTrue(device.writes.isEmpty)
+    }
+
+    func testChangedUnsupportedDeviceDropsOwnershipEvenWhenOriginalReturns() {
+        let device = Device()
+        let controller = MicrophoneMuteController(backend: device)
+        XCTAssertEqual(controller.toggle(), .mutedByApp)
+        device.current = .init(id: 11, uid: "input-B"); device.supported = false
+        XCTAssertEqual(controller.toggle(), .deviceChanged)
+        device.current = .init(id: 10, uid: "input-A"); device.supported = true
+        XCTAssertEqual(controller.toggle(), .alreadyMuted)
+        XCTAssertEqual(device.writes, [true])
+    }
+
+    func testReusedObjectIDDoesNotUnmuteDifferentUID() {
+        let device = Device()
+        let controller = MicrophoneMuteController(backend: device)
+        _ = controller.toggle()
+        device.current = .init(id: 10, uid: "replacement")
+        XCTAssertEqual(controller.toggle(), .deviceChanged)
+        XCTAssertEqual(device.writes, [true])
+    }
+
     func testTwoTogglesRestoreOriginalUnmutedState() {
         let device = Device()
         let controller = MicrophoneMuteController(backend: device)
