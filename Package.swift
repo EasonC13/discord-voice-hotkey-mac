@@ -20,6 +20,7 @@ let package = Package(
                 .linkedFramework("ApplicationServices"),
             ]
         ),
+        .testTarget(name: "DiscordVoiceHotkeyMacTests", dependencies: ["DiscordVoiceHotkey", "DiscordVoiceHotkeyCore"]),
         .testTarget(
             name: "DiscordVoiceHotkeyCoreTests",
             dependencies: ["DiscordVoiceHotkeyCore"]
