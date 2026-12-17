@@ -134,6 +134,27 @@ final class MicrophoneMuteTests: XCTestCase {
         XCTAssertFalse(controller.isInputMuted)
     }
 
+    func testLostSupportRevokesRestorationAuthority() {
+        let device = Device()
+        let controller = MicrophoneMuteController(backend: device)
+        _ = controller.toggle()
+        device.supported = false; controller.refresh()
+        device.supported = true
+        XCTAssertEqual(controller.toggle(), .alreadyMuted)
+        XCTAssertEqual(device.writes, [true])
+    }
+
+    func testFailedRestoreAbandonsAuthorityRatherThanUnmutingLater() {
+        let device = Device()
+        let controller = MicrophoneMuteController(backend: device)
+        _ = controller.toggle(); device.failWrite = true
+        XCTAssertEqual(controller.toggle(), .failed)
+        device.failWrite = false
+        XCTAssertEqual(controller.toggle(), .alreadyMuted)
+        XCTAssertEqual(device.writes, [true, false])
+        XCTAssertTrue(device.muted)
+    }
+
     func testTwoTogglesRestoreOriginalUnmutedState() {
         let device = Device()
         let controller = MicrophoneMuteController(backend: device)
