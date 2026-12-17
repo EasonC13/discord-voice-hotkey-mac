@@ -33,15 +33,16 @@ public final class MicrophoneMuteController {
     public func refresh() {
         do {
             let device = try backend.defaultInput()
+            var revoked = false
             if let original = owned, original != device {
-                owned = nil; state = .deviceChanged
+                owned = nil; state = .deviceChanged; revoked = true
             }
             guard let device else { isInputMuted = false; state = .noInput; return }
             guard try backend.canMute(device) else { isInputMuted = false; state = .unsupported; return }
             isInputMuted = try backend.readMute(device)
             if owned != nil, !isInputMuted {
                 owned = nil; state = .ownershipLost
-            } else if owned == nil, state != .deviceChanged && state != .ownershipLost {
+            } else if owned == nil, !revoked {
                 state = isInputMuted ? .alreadyMuted : .ready
             }
         } catch {
@@ -64,6 +65,20 @@ public final class MicrophoneMuteController {
               state != .deviceChanged, state != .ownershipLost else { return false }
         try start()
         return true
+    }
+
+    public var menuStatus: String {
+        switch state {
+        case .mutedByApp: return "Muted by app (device property verified)"
+        case .alreadyMuted: return "Already muted — not owned by app"
+        case .restored: return "Unmuted (restored)"
+        case .ready: return "Unmuted"
+        case .unsupported: return "Mute unsupported on this device"
+        case .noInput: return "No input device"
+        case .deviceChanged: return "Device changed — restore abandoned"
+        case .ownershipLost: return "External change — restore abandoned"
+        case .failed: return isInputMuted ? "Muted — last operation failed" : "Mute state unverified — see diagnostics"
+        }
     }
 
     private func refreshReadbackOnly() {
