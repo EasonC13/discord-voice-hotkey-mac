@@ -31,6 +31,7 @@ public final class MicrophoneMuteController {
     /// Read-only reconciliation. Observed route changes/unplug and external
     /// unmute revoke restoration; returning to the device cannot re-acquire it.
     public func refresh() {
+        errorCode = nil
         do {
             let device = try backend.defaultInput()
             var revoked = false
@@ -38,7 +39,7 @@ public final class MicrophoneMuteController {
                 owned = nil; state = .deviceChanged; revoked = true
             }
             guard let device else { isInputMuted = false; state = .noInput; return }
-            guard try backend.canMute(device) else { isInputMuted = false; state = .unsupported; return }
+            guard try backend.canMute(device) else { owned = nil; isInputMuted = false; state = .unsupported; return }
             isInputMuted = try backend.readMute(device)
             if owned != nil, !isInputMuted {
                 owned = nil; state = .ownershipLost
@@ -88,36 +89,53 @@ public final class MicrophoneMuteController {
     }
 
     private func refreshReadbackOnly() {
-        guard let device = try? backend.defaultInput(),
-              (try? backend.canMute(device)) == true else { isInputMuted = false; return }
-        isInputMuted = (try? backend.readMute(device)) ?? false
+        do {
+            let current = try backend.defaultInput()
+            if let original = owned, original != current { owned = nil; state = .deviceChanged }
+            guard let device = current else {
+                owned = nil; isInputMuted = false
+                if state != .deviceChanged { state = .noInput }
+                return
+            }
+            guard try backend.canMute(device) else {
+                owned = nil; isInputMuted = false
+                if state != .deviceChanged { state = .unsupported }
+                return
+            }
+            isInputMuted = try backend.readMute(device)
+            if owned != nil, !isInputMuted { owned = nil; state = .ownershipLost }
+            if state == .restored, isInputMuted { state = .ownershipLost }
+            if state == .alreadyMuted, !isInputMuted { state = .ownershipLost }
+        } catch {
+            owned = nil; isInputMuted = false; state = .failed
+            errorCode = (error as NSError).code
+        }
     }
 
     @discardableResult public func toggle() -> MicrophoneMuteState {
         errorCode = nil
-        defer { refreshReadbackOnly() }
-        do {
-            let current = try backend.defaultInput()
-            if let original = owned, original != current {
-                owned = nil; state = .deviceChanged; return state
-            }
-            guard let device = current else { state = .noInput; return state }
-            guard try backend.canMute(device) else { state = .unsupported; return state }
-            if let original = owned {
-                guard original == device else { owned = nil; state = .deviceChanged; return state }
-                guard try backend.readMute(device) else { owned = nil; state = .ownershipLost; return state }
-                try backend.writeMute(false, to: device)
-                guard try !backend.readMute(device) else { state = .failed; return state }
-                owned = nil
-                state = .restored
-            } else {
-                guard try !backend.readMute(device) else { state = .alreadyMuted; return state }
-                try backend.writeMute(true, to: device)
-                guard try backend.readMute(device) else { state = .failed; return state }
-                owned = device
-                state = .mutedByApp
-            }
-        } catch { state = .failed; errorCode = (error as NSError).code }
+        do { state = try performToggle() }
+        catch { owned = nil; state = .failed; errorCode = (error as NSError).code }
+        refreshReadbackOnly()
         return state
+    }
+
+    private func performToggle() throws -> MicrophoneMuteState {
+        let current = try backend.defaultInput()
+        if let original = owned, original != current { owned = nil; return .deviceChanged }
+        guard let device = current else { owned = nil; return .noInput }
+        guard try backend.canMute(device) else { owned = nil; return .unsupported }
+        if owned != nil {
+            guard try backend.readMute(device) else { owned = nil; return .ownershipLost }
+            try backend.writeMute(false, to: device)
+            guard try !backend.readMute(device) else { owned = nil; return .failed }
+            owned = nil
+            return .restored
+        }
+        guard try !backend.readMute(device) else { return .alreadyMuted }
+        try backend.writeMute(true, to: device)
+        guard try backend.readMute(device) else { return .failed }
+        owned = device
+        return .mutedByApp
     }
 }

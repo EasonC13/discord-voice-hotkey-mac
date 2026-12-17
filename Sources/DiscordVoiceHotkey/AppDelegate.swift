@@ -64,9 +64,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         registerMuteHotKey()
         muteController.refresh() // HAL discovery only, never opens an audio stream.
+        recordMuteState()
         inputObservation = CoreAudioInputObservation { [weak self] routeChanged in
             guard let self else { return }
-            if routeChanged { self.muteController.inputRouteDidChange() }
+            if routeChanged {
+                self.muteController.inputRouteDidChange()
+                self.recordMuteState()
+            }
             self.muteController.refresh()
             self.recordMuteState()
             self.updateStatusAppearance()
@@ -185,6 +189,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func menuWillOpen(_ menu: NSMenu) {
+        muteController.refresh()
+        updateStatusAppearance()
         refreshMenu()
     }
 
@@ -485,6 +491,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         device.muted = true
         mute.refresh(); controller.updateStatusAppearance()
         controller.toggleMicrophoneMute() // Must not unmute the external owner's mute.
+        controller.muteHotKey = nil
+        let collision = HotKeyConfiguration(keyCode: MicrophoneMuteShortcut.keyCode,
+            carbonModifiers: MicrophoneMuteShortcut.modifiers, displayName: "⌘M")
+        controller.hotKeyConfiguration = collision
+        controller.registerMuteHotKey()
+        guard controller.muteHotKey == nil,
+              controller.hotKeyConfiguration == collision,
+              controller.isReserved(collision),
+              log.events.contains(where: { $0.stage == .hotkeyMute && $0.outcome == .shortcutConflict }) else {
+            throw NSError(domain: "MuteShortcutConflict", code: 1)
+        }
         guard controller.statusSymbol == "mic.slash.circle.fill",
               device.writes == [true, false, true],
               controller.statusItem.button?.toolTip == nil,
