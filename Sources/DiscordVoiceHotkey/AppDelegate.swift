@@ -3,10 +3,20 @@ import DiscordVoiceHotkeyCore
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let runtime = MacRecordingRuntime()
+    private let muteController: MicrophoneMuteController
+    private var inputObservation: CoreAudioInputObservation?
+    private var statusSymbol = ""
+    private var muteHotKey: GlobalHotKey?
+    private var muteMenuItem: NSMenuItem?
+    private var muteTimer: Timer?
+    private var muteRegistrationStatus = "Command+M not registered"
+
     private let log: Diagnostics
 
-    init(log: Diagnostics = .shared) {
+    init(log: Diagnostics = .shared,
+         muteController: MicrophoneMuteController = MicrophoneMuteController(backend: CoreAudioMicrophoneBackend())) {
         self.log = log
+        self.muteController = muteController
         super.init()
     }
     private lazy var speechJobs = SpeechJobs(runtime: runtime)
@@ -52,10 +62,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else {
             recordFailure(.hotkeyAudio, code: 1)
         }
+        registerMuteHotKey()
+        muteController.refresh() // HAL discovery only, never opens an audio stream.
+        recordMuteState()
+        inputObservation = CoreAudioInputObservation { [weak self] routeChanged in
+            guard let self else { return }
+            if routeChanged {
+                self.muteController.inputRouteDidChange()
+                self.recordMuteState()
+            }
+            self.muteController.refresh()
+            self.recordMuteState()
+            self.updateStatusAppearance()
+        }
+        let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            let previous = self.muteController.state
+            self.muteController.refresh()
+            if previous != self.muteController.state { self.recordMuteState() }
+            self.updateStatusAppearance()
+        }
+        muteTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+        updateStatusAppearance()
         // Permissions and all windows are explicit menu actions only.
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        muteTimer?.invalidate()
+        inputObservation = nil
+        // Never unmute on quit: shutdown is not user authorization to transmit.
         speechJobs.shutdown()
         transcriptLease = nil
         machine.shutdown()
@@ -67,6 +103,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let menu = NSMenu()
         menu.delegate = self
+        let muteItem = NSMenuItem(title: "Toggle Default Input Mute  ⌘M", action: #selector(toggleMicrophoneMute), keyEquivalent: "")
+        muteItem.target = self
+        menu.addItem(muteItem)
+        muteMenuItem = muteItem
 
         startStopItem = NSMenuItem(
             title: "Start Recording",
@@ -149,6 +189,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func menuWillOpen(_ menu: NSMenu) {
+        muteController.refresh()
+        updateStatusAppearance()
         refreshMenu()
     }
 
@@ -164,7 +206,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let lease = wasRecording ? transcriptLease : TranscriptInputLease.capture()
         do {
             if !wasRecording { transcriptLease = lease }
-            try machine.toggle(delivery: delivery)
+            if wasRecording {
+                try machine.toggle(delivery: delivery)
+            } else {
+                let admitted = try muteController.startRecording { try machine.toggle(delivery: delivery) }
+                recordMuteState()
+                guard admitted else {
+                    transcriptLease = nil
+                    log.record(.microphoneMute, .recordingBlocked, code: muteController.errorCode)
+                    updateStatusAppearance()
+                    refreshMenu()
+                    return
+                }
+            }
             if !wasRecording, machine.isRecording { recordingGeneration = UUID() }
             if !machine.isRecording { transcriptLease = nil }
             updateStatusAppearance()
@@ -186,8 +240,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func isReserved(_ configuration: HotKeyConfiguration) -> Bool {
-        CancelShortcut.matches(keyCode: configuration.keyCode, modifiers: configuration.carbonModifiers)
+        MicrophoneMuteShortcut.matches(keyCode: configuration.keyCode, modifiers: configuration.carbonModifiers)
+            || CancelShortcut.matches(keyCode: configuration.keyCode, modifiers: configuration.carbonModifiers)
             || (configuration.keyCode == 17 && configuration.carbonModifiers == 4096)
+    }
+
+    @objc private func toggleMicrophoneMute() {
+        _ = muteController.toggle()
+        recordMuteState()
+        updateStatusAppearance()
+        refreshMenu()
+    }
+
+    private func recordMuteState() {
+        // Closed enum labels only; no device UID/name is persisted.
+        let outcome: DiagnosticOutcome
+        switch muteController.state {
+        case .mutedByApp: outcome = .inputMuted
+        case .restored: outcome = .inputRestored
+        case .alreadyMuted: outcome = .inputAlreadyMuted
+        case .unsupported: outcome = .inputMuteUnsupported
+        case .noInput: outcome = .inputUnavailable
+        case .deviceChanged: outcome = .inputDeviceChanged
+        case .ownershipLost: outcome = .inputOwnershipLost
+        case .failed: outcome = .failed
+        case .ready: outcome = .available
+        }
+        log.record(.microphoneMute, outcome, code: muteController.errorCode)
+    }
+
+    private func registerMuteHotKey() {
+        guard !MicrophoneMuteShortcut.matches(keyCode: hotKeyConfiguration.keyCode,
+            modifiers: hotKeyConfiguration.carbonModifiers) else {
+            muteRegistrationStatus = "Shortcut conflict — change saved audio shortcut"
+            log.record(.hotkeyMute, .shortcutConflict)
+            return
+        }
+        do {
+            muteHotKey = try GlobalHotKey(configuration: HotKeyConfiguration(
+                keyCode: MicrophoneMuteShortcut.keyCode, carbonModifiers: MicrophoneMuteShortcut.modifiers,
+                displayName: MicrophoneMuteShortcut.displayName), stage: .hotkeyMute) { [weak self] in
+                    self?.toggleMicrophoneMute()
+                }
+            muteRegistrationStatus = "Command+M active (replaces Minimize)"
+        } catch {
+            muteRegistrationStatus = "Command+M unavailable — see diagnostics"
+            log.record(.hotkeyMute, .failed, code: (error as NSError).code)
+        }
     }
 
     private func registerTextHotKey() {
@@ -291,7 +390,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func applyHotKey(_ configuration: HotKeyConfiguration) throws {
         guard !isReserved(configuration) else {
-            throw NSError(domain: "DiscordVoiceHotkey", code: 1, userInfo: [NSLocalizedDescriptionKey: "Ctrl+E (Cancel) and Ctrl+T (Transcribe) are reserved. Choose a different audio shortcut."])
+            throw NSError(domain: "DiscordVoiceHotkey", code: 1, userInfo: [NSLocalizedDescriptionKey: "Ctrl+E (Cancel), Ctrl+T (Transcribe), and Command+M (Microphone Mute) are reserved. Choose a different audio shortcut."])
         }
         guard HotKeyRegistrationPolicy.shouldAttemptRegistration(
             configurationChanged: configuration != hotKeyConfiguration,
@@ -305,6 +404,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         configuration.save()
         if cancelHotKey == nil { registerCancelHotKey() }
         if textHotKey == nil { registerTextHotKey() }
+        if muteHotKey == nil { registerMuteHotKey() }
         refreshMenu()
     }
 
@@ -320,8 +420,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func updateStatusAppearance() {
         guard let button = statusItem?.button else { return }
-        let symbol = StatusIconPolicy.symbolName(isRecording: machine.isRecording)
-        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Discord Voice Hotkey")
+        let symbol = StatusIconPolicy.symbolName(isRecording: machine.isRecording, isInputMuted: muteController.isInputMuted)
+        statusSymbol = symbol
+        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription:
+            muteController.isInputMuted ? "Default input muted" : "Discord Voice Hotkey")
         button.image?.isTemplate = true
         button.contentTintColor = StatusIconPolicy.usesExplicitTint(isRecording: machine.isRecording)
             ? .systemRed
@@ -330,6 +432,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func refreshMenu() {
+        muteMenuItem?.title = "Default Input: \(muteController.menuStatus)  ⌘M — \(muteRegistrationStatus)"
         diagnosticStatusItem?.title = log.persistenceFailed ? "⚠ Diagnostics persistence failed — use Copy Diagnostics" : speechJobs.status
         recoveryItem?.title = "Recover Transcript / Retry Audio (\(speechJobs.availableCount))…"
         recoveryItem?.isEnabled = speechJobs.availableCount > 0
@@ -350,6 +453,65 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         accessibilityItem?.title = runtime.accessibilityAuthorized
             ? "✓ Accessibility Allowed"
             : "⚠ Enable Accessibility…"
+    }
+
+    /// Installed native AppKit acceptance uses an injected device, never actual
+    /// microphone writes or recording. Real HAL discovery is a separate CLI.
+    static func muteSmoke(logURL: URL) throws {
+        final class Device: MicrophoneMuteBackend {
+            let identity = MicrophoneIdentity(id: 123, uid: "synthetic-mute-fixture")
+            var muted = false
+            var writes: [Bool] = []
+            func defaultInput() throws -> MicrophoneIdentity? { identity }
+            func canMute(_ device: MicrophoneIdentity) throws -> Bool { true }
+            func readMute(_ device: MicrophoneIdentity) throws -> Bool { muted }
+            func writeMute(_ value: Bool, to device: MicrophoneIdentity) throws { muted = value; writes.append(value) }
+        }
+        let device = Device()
+        let mute = MicrophoneMuteController(backend: device)
+        let log = Diagnostics(file: logURL)
+        let controller = AppDelegate(log: log, muteController: mute)
+        // Do not depend on or rewrite the runner's stored shortcut.
+        controller.hotKeyConfiguration = .default
+        let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        controller.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+        defer {
+            controller.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
+            NSStatusBar.system.removeStatusItem(controller.statusItem)
+        }
+        controller.toggleMicrophoneMute()
+        guard controller.statusSymbol == "mic.slash.circle.fill",
+              controller.statusItem.button?.image != nil else { throw NSError(domain: "MuteIcon", code: 1) }
+        controller.toggleMicrophoneMute()
+        guard controller.statusSymbol == "mic.circle.fill" else { throw NSError(domain: "MuteIcon", code: 2) }
+        controller.toggleMicrophoneMute()
+        device.muted = false // External unmute revokes restoration.
+        mute.refresh(); controller.updateStatusAppearance()
+        guard controller.statusSymbol == "mic.circle.fill" else { throw NSError(domain: "MuteIcon", code: 3) }
+        device.muted = true
+        mute.refresh(); controller.updateStatusAppearance()
+        controller.toggleMicrophoneMute() // Must not unmute the external owner's mute.
+        controller.muteHotKey = nil
+        let collision = HotKeyConfiguration(keyCode: MicrophoneMuteShortcut.keyCode,
+            carbonModifiers: MicrophoneMuteShortcut.modifiers, displayName: "⌘M")
+        controller.hotKeyConfiguration = collision
+        controller.registerMuteHotKey()
+        guard controller.muteHotKey == nil,
+              controller.hotKeyConfiguration == collision,
+              controller.isReserved(collision),
+              log.events.contains(where: { $0.stage == .hotkeyMute && $0.outcome == .shortcutConflict }) else {
+            throw NSError(domain: "MuteShortcutConflict", code: 1)
+        }
+        guard controller.statusSymbol == "mic.slash.circle.fill",
+              device.writes == [true, false, true],
+              controller.statusItem.button?.toolTip == nil,
+              NSApp.modalWindow == nil,
+              !NSApp.windows.contains(where: { $0.isVisible && $0.canBecomeKey }),
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == frontmost,
+              log.events.contains(where: { $0.outcome == .inputMuted }),
+              log.events.contains(where: { $0.outcome == .inputRestored }) else {
+            throw NSError(domain: "MuteIconQuietSmoke", code: 1)
+        }
     }
 
     /// Packaged acceptance: real launch/collision and recovery-save failure,

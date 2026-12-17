@@ -1,6 +1,17 @@
 import AppKit
 import DiscordVoiceHotkeyCore
 
+// Read-only HAL discovery, before AppKit initialization. Does not capture audio,
+// modify mute, request permissions, or print device identities.
+if CommandLine.arguments.count == 2, CommandLine.arguments[1] == "--microphone-status" {
+    let controller = MicrophoneMuteController(backend: CoreAudioMicrophoneBackend())
+    controller.refresh()
+    print("microphone state=\(controller.state.rawValue) inputMuted=\(controller.isInputMuted)")
+    print("Scope: default input device only; property readback is not an acoustic-silence test.")
+    if let code = controller.errorCode { print("code=\(code)") }
+    exit(0)
+}
+
 // Package-level transport acceptance hook. Never opens the microphone, prints
 // a transcript, logs provider errors, or changes stored settings.
 if CommandLine.arguments.count == 4, ["--speech-smoke", "--speech-probe"].contains(CommandLine.arguments[1]) {
@@ -33,6 +44,16 @@ if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--diagnostics-
         print("Native diagnostics UI/copy/export smoke passed")
         exit(0)
     } catch { exit(3) }
+}
+
+if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--mute-ui-smoke" {
+    _ = NSApplication.shared
+    NSApp.setActivationPolicy(.accessory)
+    do {
+        try AppDelegate.muteSmoke(logURL: URL(fileURLWithPath: CommandLine.arguments[2]))
+        print("Packaged mute icon/readback/focus smoke passed")
+        exit(0)
+    } catch { exit(5) }
 }
 
 if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--quiet-smoke" {

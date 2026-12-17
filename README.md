@@ -31,11 +31,28 @@ Automatic sending is enabled by default. Turn **Send Automatically After Paste (
 
 The app records through AVFoundation, then uses macOS's built-in `afconvert` and a local Ogg muxer to send **Opus audio in an `.ogg` container**. This gives Discord and Hermes-compatible agents an unambiguous `audio/ogg` attachment without requiring Homebrew or FFmpeg. If macOS cannot complete the conversion, the original `.m4a` recording is preserved and sent instead of losing the message.
 
+### Default input mute (v2.6)
+
+- **Command+M** globally toggles the **current default input device's CoreAudio input-main mute**, if that device exposes a writable mute property. This deliberately replaces the foreground app's usual **Minimize** shortcut while this app is running and registration succeeds. Held presses toggle once.
+- After this app mutes an initially unmuted input, a second Command+M restores it. The menu-bar icon becomes a **slashed microphone** while the supported input reports muted, including if you mute during an active recording. Recording otherwise uses the red recording icon.
+- While idle and **muted by this app**, **Ctrl+R / Ctrl+T** (or the custom audio shortcut) restores the same input first, verifies readback, then starts recording **with that one press**. Failed or unsafe restoration leaves recording idle and records diagnostics. Stop mode selection and **Ctrl+E** cancellation remain unchanged; cancel does not implicitly change device mute.
+- An input **already muted before this app's action is never unmuted**. Restore ownership is not saved across quit/relaunch. Quit leaves device mute as-is. Failed restoration, lost support, observed default-input changes, unplug/replacement, UID mismatch or external unmute abandon ownership rather than restoring another device or later re-acquiring the original. Unmute it yourself in macOS/device controls if ownership has been abandoned.
+- This is **not a system-wide microphone kill switch**: apps explicitly using a different input are unaffected, and driver behavior matters. Device-property readback is not a physical acoustic-silence test. Unsupported/read-only/channel-only mute, Bluetooth (conservatively refused because of historical input/output mute coupling), missing input and errors are shown only in the menu/diagnostics. There is **no volume-zero workaround, dummy input, driver installation or automatic device switch**.
+- Menu status is English; failures never open popups, tooltips or focus changes. Command+M is also reserved against new custom audio shortcuts. A previously saved Command+M collision remains saved but disables both conflicting registrations until **Change Shortcut…** resolves it; the menu and metadata diagnostics explain this without a warning popup.
+
+Read real device support without starting AppKit or recording audio:
+
+```bash
+"/Applications/Discord Voice Hotkey.app/Contents/MacOS/DiscordVoiceHotkey" --microphone-status
+```
+
+See [native acceptance and remaining hardware checks](docs/v2.6.0-microphone-mute-acceptance.md). This release does not claim to repair the user's previously unsupported text-paste target.
+
 ### Cancel recording
 
 Press `Control + E` (letter E) (or choose **Cancel Recording** in the menu) to stop and discard only the current recording, at any duration. Nothing is pasted or sent and the app stays idle. Press `Control + R` explicitly to start a fresh recording; press it again to finish normally. Ctrl+E while idle does nothing, including leaving the clipboard untouched. Held keys do not repeat actions.
 
-Ctrl+E and Ctrl+T are reserved: choosing either as an audio shortcut is rejected. If an older saved audio shortcut conflicts, the app records the conflict in local diagnostics (without a popup) and leaves all hotkeys disabled until you choose a different audio shortcut; it does not overwrite your saved setting or silently steal the binding. Other custom audio shortcuts are unchanged. Ctrl+1 is no longer reserved or registered as a cancellation shortcut.
+Ctrl+E, Ctrl+T and Command+M are reserved: choosing them as an audio shortcut is rejected. If an older saved audio shortcut conflicts, the app records the conflict in local diagnostics (without a popup) and leaves recording hotkeys disabled until you choose a different audio shortcut; it does not overwrite your saved setting or silently steal the binding. Other custom audio shortcuts are unchanged. Ctrl+1 is no longer reserved or registered as a cancellation shortcut.
 
 ### Custom shortcut
 

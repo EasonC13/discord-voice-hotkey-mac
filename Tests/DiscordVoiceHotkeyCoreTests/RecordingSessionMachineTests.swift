@@ -3,6 +3,34 @@ import XCTest
 @testable import DiscordVoiceHotkeyCore
 
 final class RecordingSessionMachineTests: XCTestCase {
+    func testOwnedMuteRestoresThenStartsRealSharedMachineForBothShortcuts() throws {
+        for mode in [RecordingDelivery.audio, .text] {
+            let device = MicrophoneMuteTests.Device()
+            let mute = MicrophoneMuteController(backend: device)
+            let runtime = MockRuntime()
+            let machine = RecordingSessionMachine(runtime: runtime)
+            _ = mute.toggle()
+            XCTAssertTrue(try mute.startRecording { try machine.toggle(delivery: mode) })
+            XCTAssertTrue(machine.isRecording)
+            XCTAssertEqual(runtime.events, ["capture", "start"])
+            XCTAssertEqual(device.writes, [true, false])
+            machine.cancel()
+            XCTAssertFalse(machine.isRecording)
+            XCTAssertEqual(device.writes, [true, false], "Cancel must not change microphone mute")
+        }
+    }
+
+    func testFailedOwnedUnmuteLeavesSharedMachineIdleWithoutCapture() throws {
+        let device = MicrophoneMuteTests.Device()
+        let mute = MicrophoneMuteController(backend: device)
+        let runtime = MockRuntime()
+        let machine = RecordingSessionMachine(runtime: runtime)
+        _ = mute.toggle(); device.failWrite = true
+        XCTAssertFalse(try mute.startRecording { try machine.toggle(delivery: .text) })
+        XCTAssertFalse(machine.isRecording)
+        XCTAssertTrue(runtime.events.isEmpty)
+    }
+
     func testStopShortcutChoosesDeliveryRatherThanStartShortcut() throws {
         for startMode in [RecordingDelivery.audio, .text] {
             for stopMode in [RecordingDelivery.audio, .text] {

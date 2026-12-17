@@ -2,10 +2,12 @@ import Foundation
 
 public enum DiagnosticStage: String, Codable {
     case app, hotkeyAudio, hotkeyText, hotkeyCancel, recording, stopAudio, stopText
-    case target, network, result, paste, recovery, diagnostics
+    case target, network, result, paste, recovery, diagnostics, hotkeyMute, microphoneMute
 }
 public enum DiagnosticOutcome: String, Codable {
     case started, requested, stopped, cancelled, finalized, accepted, released, physicalRelease
+    case inputMuted, inputRestored, inputAlreadyMuted, inputMuteUnsupported, inputUnavailable
+    case inputDeviceChanged, inputOwnershipLost, recordingBlocked, shortcutConflict
     case repeatSuppressed, registered, failed, submitted, httpResponse, transportError
     case available, dispatchedUnverified, insertionObserved, insertionUnverified
     case noTargetLease, targetChangedOrUnsupported, staleRecording, clipboardWriteFailed

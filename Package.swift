@@ -17,9 +17,11 @@ let package = Package(
                 .linkedFramework("AppKit"),
                 .linkedFramework("AVFoundation"),
                 .linkedFramework("Carbon"),
+                .linkedFramework("CoreAudio"),
                 .linkedFramework("ApplicationServices"),
             ]
         ),
+        .testTarget(name: "DiscordVoiceHotkeyMacTests", dependencies: ["DiscordVoiceHotkey", "DiscordVoiceHotkeyCore"]),
         .testTarget(
             name: "DiscordVoiceHotkeyCoreTests",
             dependencies: ["DiscordVoiceHotkeyCore"]
