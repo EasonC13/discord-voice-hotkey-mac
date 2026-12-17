@@ -56,6 +56,68 @@ final class MicrophoneMuteTests: XCTestCase {
         XCTAssertEqual(device.writes, [true])
     }
 
+    func testRecordingAdmissionRestoresOwnedMuteAndStartsOnceForEitherMode() {
+        for _ in ["Ctrl+R", "Ctrl+T"] {
+            let device = Device()
+            let controller = MicrophoneMuteController(backend: device)
+            _ = controller.toggle()
+            var starts = 0
+            XCTAssertTrue(controller.startRecording { starts += 1 })
+            XCTAssertEqual(starts, 1)
+            XCTAssertFalse(device.muted)
+            XCTAssertEqual(device.writes, [true, false])
+        }
+    }
+
+    func testFailedUnmuteKeepsRecordingIdleAndMuteIcon() {
+        let device = Device()
+        let controller = MicrophoneMuteController(backend: device)
+        _ = controller.toggle(); device.failWrite = true
+        var starts = 0
+        XCTAssertFalse(controller.startRecording { starts += 1 })
+        XCTAssertEqual(starts, 0)
+        XCTAssertTrue(controller.isInputMuted)
+    }
+
+    func testObservedExternalUnmuteRevokesOwnershipAndIcon() {
+        let device = Device()
+        let controller = MicrophoneMuteController(backend: device)
+        _ = controller.toggle()
+        device.muted = false
+        controller.refresh()
+        XCTAssertFalse(controller.isInputMuted)
+        device.muted = true
+        XCTAssertEqual(controller.toggle(), .alreadyMuted)
+        XCTAssertEqual(device.writes, [true])
+    }
+
+    func testUnplugAndReturnNeverAutomaticallyUnmute() {
+        let device = Device()
+        let controller = MicrophoneMuteController(backend: device)
+        _ = controller.toggle()
+        device.current = nil; controller.refresh()
+        device.current = .init(id: 10, uid: "input-A")
+        XCTAssertEqual(controller.toggle(), .alreadyMuted)
+        XCTAssertEqual(device.writes, [true])
+    }
+
+    func testRecordingAfterDeviceChangeIsRejectedWithoutMutingNewInput() {
+        let device = Device()
+        let controller = MicrophoneMuteController(backend: device)
+        _ = controller.toggle()
+        device.current = .init(id: 11, uid: "new-input")
+        var starts = 0
+        XCTAssertFalse(controller.startRecording { starts += 1 })
+        XCTAssertEqual(starts, 0)
+        XCTAssertEqual(device.writes, [true])
+    }
+
+    func testMutedIconTakesPrecedenceEvenDuringActiveRecording() {
+        XCTAssertEqual(StatusIconPolicy.symbolName(isRecording: false, isInputMuted: true), "mic.slash.circle.fill")
+        XCTAssertEqual(StatusIconPolicy.symbolName(isRecording: true, isInputMuted: true), "mic.slash.circle.fill")
+        XCTAssertEqual(StatusIconPolicy.symbolName(isRecording: true, isInputMuted: false), "record.circle.fill")
+    }
+
     func testTwoTogglesRestoreOriginalUnmutedState() {
         let device = Device()
         let controller = MicrophoneMuteController(backend: device)

@@ -26,7 +26,11 @@ public final class MicrophoneMuteController {
 
     @discardableResult public func toggle() -> MicrophoneMuteState {
         do {
-            guard let device = try backend.defaultInput() else { state = .noInput; return state }
+            let current = try backend.defaultInput()
+            if let original = owned, original != current {
+                owned = nil; state = .deviceChanged; return state
+            }
+            guard let device = current else { state = .noInput; return state }
             guard try backend.canMute(device) else { state = .unsupported; return state }
             if let original = owned {
                 guard original == device else { owned = nil; state = .deviceChanged; return state }
