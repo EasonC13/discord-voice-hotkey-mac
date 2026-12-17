@@ -3,7 +3,9 @@ import DiscordVoiceHotkeyCore
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let runtime = MacRecordingRuntime()
-    private let muteController = MicrophoneMuteController(backend: CoreAudioMicrophoneBackend())
+    private let muteController: MicrophoneMuteController
+    private var inputObservation: CoreAudioInputObservation?
+    private var statusSymbol = ""
     private var muteHotKey: GlobalHotKey?
     private var muteMenuItem: NSMenuItem?
     private var muteTimer: Timer?
@@ -11,8 +13,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private let log: Diagnostics
 
-    init(log: Diagnostics = .shared) {
+    init(log: Diagnostics = .shared,
+         muteController: MicrophoneMuteController = MicrophoneMuteController(backend: CoreAudioMicrophoneBackend())) {
         self.log = log
+        self.muteController = muteController
         super.init()
     }
     private lazy var speechJobs = SpeechJobs(runtime: runtime)
@@ -60,6 +64,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         registerMuteHotKey()
         muteController.refresh() // HAL discovery only, never opens an audio stream.
+        inputObservation = CoreAudioInputObservation { [weak self] routeChanged in
+            guard let self else { return }
+            if routeChanged { self.muteController.inputRouteDidChange() }
+            self.muteController.refresh()
+            self.recordMuteState()
+            self.updateStatusAppearance()
+        }
         let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
             guard let self else { return }
             let previous = self.muteController.state
@@ -75,6 +86,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         muteTimer?.invalidate()
+        inputObservation = nil
         // Never unmute on quit: shutdown is not user authorization to transmit.
         speechJobs.shutdown()
         transcriptLease = nil
@@ -403,7 +415,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func updateStatusAppearance() {
         guard let button = statusItem?.button else { return }
         let symbol = StatusIconPolicy.symbolName(isRecording: machine.isRecording, isInputMuted: muteController.isInputMuted)
-        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Discord Voice Hotkey")
+        statusSymbol = symbol
+        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription:
+            muteController.isInputMuted ? "Default input muted" : "Discord Voice Hotkey")
         button.image?.isTemplate = true
         button.contentTintColor = StatusIconPolicy.usesExplicitTint(isRecording: machine.isRecording)
             ? .systemRed
@@ -433,6 +447,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         accessibilityItem?.title = runtime.accessibilityAuthorized
             ? "✓ Accessibility Allowed"
             : "⚠ Enable Accessibility…"
+    }
+
+    /// Installed native AppKit acceptance uses an injected device, never actual
+    /// microphone writes or recording. Real HAL discovery is a separate CLI.
+    static func muteSmoke(logURL: URL) throws {
+        final class Device: MicrophoneMuteBackend {
+            let identity = MicrophoneIdentity(id: 123, uid: "synthetic-mute-fixture")
+            var muted = false
+            var writes: [Bool] = []
+            func defaultInput() throws -> MicrophoneIdentity? { identity }
+            func canMute(_ device: MicrophoneIdentity) throws -> Bool { true }
+            func readMute(_ device: MicrophoneIdentity) throws -> Bool { muted }
+            func writeMute(_ value: Bool, to device: MicrophoneIdentity) throws { muted = value; writes.append(value) }
+        }
+        let device = Device()
+        let mute = MicrophoneMuteController(backend: device)
+        let log = Diagnostics(file: logURL)
+        let controller = AppDelegate(log: log, muteController: mute)
+        // Do not depend on or rewrite the runner's stored shortcut.
+        controller.hotKeyConfiguration = .default
+        let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        controller.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+        defer {
+            controller.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
+            NSStatusBar.system.removeStatusItem(controller.statusItem)
+        }
+        controller.toggleMicrophoneMute()
+        guard controller.statusSymbol == "mic.slash.circle.fill",
+              controller.statusItem.button?.image != nil else { throw NSError(domain: "MuteIcon", code: 1) }
+        controller.toggleMicrophoneMute()
+        guard controller.statusSymbol == "mic.circle.fill" else { throw NSError(domain: "MuteIcon", code: 2) }
+        controller.toggleMicrophoneMute()
+        device.muted = false // External unmute revokes restoration.
+        mute.refresh(); controller.updateStatusAppearance()
+        guard controller.statusSymbol == "mic.circle.fill" else { throw NSError(domain: "MuteIcon", code: 3) }
+        device.muted = true
+        mute.refresh(); controller.updateStatusAppearance()
+        controller.toggleMicrophoneMute() // Must not unmute the external owner's mute.
+        guard controller.statusSymbol == "mic.slash.circle.fill",
+              device.writes == [true, false, true],
+              controller.statusItem.button?.toolTip == nil,
+              NSApp.modalWindow == nil,
+              !NSApp.windows.contains(where: { $0.isVisible && $0.canBecomeKey }),
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == frontmost,
+              log.events.contains(where: { $0.outcome == .inputMuted }),
+              log.events.contains(where: { $0.outcome == .inputRestored }) else {
+            throw NSError(domain: "MuteIconQuietSmoke", code: 1)
+        }
     }
 
     /// Packaged acceptance: real launch/collision and recovery-save failure,

@@ -81,8 +81,15 @@ public final class MicrophoneMuteController {
         }
     }
 
+    /// A HAL route/device-list notification invalidates authority even if an
+    /// away-and-back route has already returned to the original UID.
+    public func inputRouteDidChange() {
+        if owned != nil { owned = nil; state = .deviceChanged }
+    }
+
     private func refreshReadbackOnly() {
-        guard let device = try? backend.defaultInput() else { isInputMuted = false; return }
+        guard let device = try? backend.defaultInput(),
+              (try? backend.canMute(device)) == true else { isInputMuted = false; return }
         isInputMuted = (try? backend.readMute(device)) ?? false
     }
 

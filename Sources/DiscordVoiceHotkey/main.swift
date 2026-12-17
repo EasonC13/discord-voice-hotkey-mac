@@ -46,6 +46,16 @@ if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--diagnostics-
     } catch { exit(3) }
 }
 
+if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--mute-ui-smoke" {
+    _ = NSApplication.shared
+    NSApp.setActivationPolicy(.accessory)
+    do {
+        try AppDelegate.muteSmoke(logURL: URL(fileURLWithPath: CommandLine.arguments[2]))
+        print("Packaged mute icon/readback/focus smoke passed")
+        exit(0)
+    } catch { exit(5) }
+}
+
 if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--quiet-smoke" {
     _ = NSApplication.shared
     NSApp.setActivationPolicy(.accessory)
