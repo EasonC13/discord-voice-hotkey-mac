@@ -1,3 +1,5 @@
+import Foundation
+
 /// Identity includes UID because CoreAudio object IDs can be reused after unplug.
 public struct MicrophoneIdentity: Equatable {
     public let id: UInt32
@@ -22,9 +24,56 @@ public final class MicrophoneMuteController {
     private let backend: MicrophoneMuteBackend
     private var owned: MicrophoneIdentity?
     public private(set) var state: MicrophoneMuteState = .ready
+    public private(set) var isInputMuted = false
+    public private(set) var errorCode: Int?
     public init(backend: MicrophoneMuteBackend) { self.backend = backend }
 
+    /// Read-only reconciliation. Observed route changes/unplug and external
+    /// unmute revoke restoration; returning to the device cannot re-acquire it.
+    public func refresh() {
+        do {
+            let device = try backend.defaultInput()
+            if let original = owned, original != device {
+                owned = nil; state = .deviceChanged
+            }
+            guard let device else { isInputMuted = false; state = .noInput; return }
+            guard try backend.canMute(device) else { isInputMuted = false; state = .unsupported; return }
+            isInputMuted = try backend.readMute(device)
+            if owned != nil, !isInputMuted {
+                owned = nil; state = .ownershipLost
+            } else if owned == nil, state != .deviceChanged && state != .ownershipLost {
+                state = isInputMuted ? .alreadyMuted : .ready
+            }
+        } catch {
+            // Unknown state must not retain a restoration entitlement.
+            owned = nil; isInputMuted = false; state = .failed
+            errorCode = (error as NSError).code
+        }
+    }
+
+    /// Used only on idle -> recording, for either audio or text mode. Failure
+    /// never invokes the capture closure; stop and cancel bypass this admission.
+    @discardableResult public func startRecording(_ start: () throws -> Void) rethrows -> Bool {
+        let hadOwnership = owned != nil
+        refresh()
+        if hadOwnership && owned == nil { return false }
+        if owned != nil {
+            guard toggle() == .restored else { refreshReadbackOnly(); return false }
+        }
+        guard !isInputMuted, state != .failed, state != .noInput,
+              state != .deviceChanged, state != .ownershipLost else { return false }
+        try start()
+        return true
+    }
+
+    private func refreshReadbackOnly() {
+        guard let device = try? backend.defaultInput() else { isInputMuted = false; return }
+        isInputMuted = (try? backend.readMute(device)) ?? false
+    }
+
     @discardableResult public func toggle() -> MicrophoneMuteState {
+        errorCode = nil
+        defer { refreshReadbackOnly() }
         do {
             let current = try backend.defaultInput()
             if let original = owned, original != current {
@@ -46,7 +95,7 @@ public final class MicrophoneMuteController {
                 owned = device
                 state = .mutedByApp
             }
-        } catch { state = .failed }
+        } catch { state = .failed; errorCode = (error as NSError).code }
         return state
     }
 }
