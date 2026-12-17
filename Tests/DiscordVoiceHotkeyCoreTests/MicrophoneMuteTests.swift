@@ -118,6 +118,22 @@ final class MicrophoneMuteTests: XCTestCase {
         XCTAssertEqual(StatusIconPolicy.symbolName(isRecording: true, isInputMuted: false), "record.circle.fill")
     }
 
+    func testObservedRouteNotificationRevokesEvenIfDeviceReturnedBeforeRead() {
+        let device = Device()
+        let controller = MicrophoneMuteController(backend: device)
+        _ = controller.toggle()
+        controller.inputRouteDidChange()
+        XCTAssertEqual(controller.toggle(), .alreadyMuted)
+        XCTAssertEqual(device.writes, [true])
+    }
+
+    func testUnsupportedPropertyNeverDisplaysProvenMute() {
+        let device = Device(); device.muted = true; device.supported = false
+        let controller = MicrophoneMuteController(backend: device)
+        XCTAssertEqual(controller.toggle(), .unsupported)
+        XCTAssertFalse(controller.isInputMuted)
+    }
+
     func testTwoTogglesRestoreOriginalUnmutedState() {
         let device = Device()
         let controller = MicrophoneMuteController(backend: device)
