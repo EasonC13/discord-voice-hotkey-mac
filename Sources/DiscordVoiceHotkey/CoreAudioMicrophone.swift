@@ -34,11 +34,14 @@ struct SystemAudioPropertyIO: AudioPropertyIO {
     }
     func string(_ id: AudioObjectID, _ address: AudioObjectPropertyAddress) throws -> String {
         var address = address
-        var value: CFString = "" as CFString
-        var size = UInt32(MemoryLayout<CFString>.size)
+        var value: Unmanaged<CFString>?
+        var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
         try checked(AudioObjectGetPropertyData(id, &address, 0, nil, &size, &value))
-        guard size == MemoryLayout<CFString>.size else { throw NSError(domain: "AudioPropertySize", code: 2) }
-        return value as String
+        // HAL DeviceUID returns a caller-owned CFObject (AudioHardwareBase.h).
+        guard let value else { throw NSError(domain: "AudioPropertySize", code: 2) }
+        let string = value.takeRetainedValue()
+        guard size == MemoryLayout<Unmanaged<CFString>?>.size else { throw NSError(domain: "AudioPropertySize", code: 2) }
+        return string as String
     }
     func set(_ id: AudioObjectID, _ address: AudioObjectPropertyAddress, _ value: UInt32) throws {
         var address = address; var value = value

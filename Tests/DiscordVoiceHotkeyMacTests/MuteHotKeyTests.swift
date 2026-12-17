@@ -6,9 +6,9 @@ import DiscordVoiceHotkeyCore
 
 final class MuteHotKeyTests: XCTestCase {
     private func send(_ id: UInt32, kind: UInt32) throws -> OSStatus {
-        var event: EventRef?
-        XCTAssertEqual(CreateEvent(nil, OSType(kEventClassKeyboard), kind, 0, 0, &event), noErr)
-        let event = try XCTUnwrap(event)
+        var created: EventRef?
+        XCTAssertEqual(CreateEvent(nil, OSType(kEventClassKeyboard), kind, 0, 0, &created), noErr)
+        let event = try XCTUnwrap(created)
         defer { ReleaseEvent(event) }
         var identifier = EventHotKeyID(signature: OSType(0x4456484B), id: id)
         XCTAssertEqual(SetEventParameter(event, EventParamName(kEventParamDirectObject),
