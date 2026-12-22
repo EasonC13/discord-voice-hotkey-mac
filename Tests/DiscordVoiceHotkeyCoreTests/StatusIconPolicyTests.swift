@@ -7,10 +7,16 @@ final class StatusIconPolicyTests: XCTestCase {
     }
 
     func testIdleIconLetsMacOSChooseAdaptiveTemplateColor() {
-        XCTAssertFalse(StatusIconPolicy.usesExplicitTint(isRecording: false))
+        XCTAssertEqual(StatusIconPolicy.tint(isRecording: false, isInputMuted: false), .adaptive)
     }
 
-    func testRecordingIconKeepsExplicitRedTint() {
-        XCTAssertTrue(StatusIconPolicy.usesExplicitTint(isRecording: true))
+    func testRecordingUsesOrange() {
+        XCTAssertEqual(StatusIconPolicy.tint(isRecording: true, isInputMuted: false), .orange)
+    }
+
+    func testMutedRedTakesPriorityOverRecording() {
+        for recording in [false, true] {
+            XCTAssertEqual(StatusIconPolicy.tint(isRecording: recording, isInputMuted: true), .red)
+        }
     }
 }

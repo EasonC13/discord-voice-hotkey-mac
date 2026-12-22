@@ -453,14 +453,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func updateStatusAppearance() {
         guard let button = statusItem?.button else { return }
         let symbol = StatusIconPolicy.symbolName(isRecording: machine.isRecording, isInputMuted: muteController.isInputMuted)
+        guard statusSymbol != symbol || button.image == nil else { return }
         statusSymbol = symbol
-        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription:
-            muteController.isInputMuted ? "Default input muted" : "Discord Voice Hotkey")
-        button.image?.isTemplate = true
-        button.contentTintColor = StatusIconPolicy.usesExplicitTint(isRecording: machine.isRecording)
-            ? .systemRed
-            : nil
+        let label = muteController.isInputMuted ? "Default input muted" : "Discord Voice Hotkey"
+        guard let source = NSImage(systemSymbolName: symbol, accessibilityDescription: label) else { return }
         button.toolTip = nil
+        button.contentTintColor = nil
+        let tint = StatusIconPolicy.tint(isRecording: machine.isRecording, isInputMuted: muteController.isInputMuted)
+        if tint == .adaptive {
+            source.isTemplate = true
+            button.image = source
+            return
+        }
+        // Bake color into the alpha mask so the menu bar cannot retint it as a template.
+        let color: NSColor = tint == .red ? .systemRed : .systemOrange
+        let icon = NSImage(size: source.size, flipped: false) { rect in
+            source.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1)
+            color.setFill()
+            rect.fill(using: .sourceIn)
+            return true
+        }
+        icon.isTemplate = false
+        icon.accessibilityDescription = label
+        button.image = icon
     }
 
     private func refreshMenu() {

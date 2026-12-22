@@ -4,7 +4,10 @@ public enum StatusIconPolicy {
         return isRecording ? "record.circle.fill" : "mic.circle.fill"
     }
 
-    public static func usesExplicitTint(isRecording: Bool) -> Bool {
-        isRecording
+    public enum Tint: Equatable { case adaptive, red, orange }
+
+    public static func tint(isRecording: Bool, isInputMuted: Bool) -> Tint {
+        if isInputMuted { return .red }
+        return isRecording ? .orange : .adaptive
     }
 }
