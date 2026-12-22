@@ -513,9 +513,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         controller.toggleMicrophoneMute()
         guard controller.statusSymbol == "mic.slash.circle.fill",
-              controller.statusItem.button?.image != nil else { throw NSError(domain: "MuteIcon", code: 1) }
+              let mutedImage = controller.statusItem.button?.image, !mutedImage.isTemplate,
+              let data = mutedImage.tiffRepresentation, let bitmap = NSBitmapImageRep(data: data),
+              (0..<bitmap.pixelsWide).contains(where: { x in
+                  (0..<bitmap.pixelsHigh).contains(where: { y in
+                      guard let c = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { return false }
+                      return c.alphaComponent > 0.8 && c.redComponent > 0.8 && c.greenComponent < 0.4 && c.blueComponent < 0.4
+                  })
+              }) else { throw NSError(domain: "MuteIconRedPixels", code: 1) }
         controller.toggleMicrophoneMute()
-        guard controller.statusSymbol == "mic.circle.fill" else { throw NSError(domain: "MuteIcon", code: 2) }
+        guard controller.statusSymbol == "mic.circle.fill", controller.statusItem.button?.image?.isTemplate == true,
+              controller.statusItem.button?.contentTintColor == nil else { throw NSError(domain: "MuteIcon", code: 2) }
         controller.toggleMicrophoneMute()
         device.muted = false // External unmute revokes restoration.
         mute.refresh(); controller.updateStatusAppearance()
