@@ -8,6 +8,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusSymbol = ""
     private var muteHotKey: GlobalHotKey?
     private var muteMenuItem: NSMenuItem?
+    private var manualTarget: MicrophoneIdentity?
+    private var manualItem: NSMenuItem?
+
+    @objc private func beforeSleep(_ note: Notification) {
+        manualTarget = nil
+        muteController.willSleep()
+    }
+
+    @objc private func afterWake(_ note: Notification) {
+        muteController.didWake()
+        recordMuteState()
+        updateStatusAppearance()
+    }
+
+    @objc private func recoverCurrentMicrophone() {
+        _ = muteController.unmuteCurrentInput(expected: manualTarget)
+        manualTarget = nil
+        recordMuteState()
+        updateStatusAppearance()
+        refreshMenu()
+    }
     private var muteTimer: Timer?
     private var muteRegistrationStatus = "Command+M not registered"
 
@@ -65,6 +86,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         registerMuteHotKey()
         muteController.refresh() // HAL discovery only, never opens an audio stream.
         recordMuteState()
+        let center = NSWorkspace.shared.notificationCenter
+        center.addObserver(self, selector: #selector(beforeSleep(_:)), name: NSWorkspace.willSleepNotification, object: nil)
+        center.addObserver(self, selector: #selector(afterWake(_:)), name: NSWorkspace.didWakeNotification, object: nil)
         inputObservation = CoreAudioInputObservation { [weak self] routeChanged in
             guard let self else { return }
             if routeChanged {
@@ -89,6 +113,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
         muteTimer?.invalidate()
         inputObservation = nil
         // Never unmute on quit: shutdown is not user authorization to transmit.
@@ -107,6 +132,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         muteItem.target = self
         menu.addItem(muteItem)
         muteMenuItem = muteItem
+        let unmute = NSMenuItem(title: "Unmute Current Input", action: #selector(recoverCurrentMicrophone), keyEquivalent: "")
+        unmute.target = self
+        menu.addItem(unmute)
+        manualItem = unmute
+        unmute.isHidden = true
 
         startStopItem = NSMenuItem(
             title: "Start Recording",
@@ -190,6 +220,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func menuWillOpen(_ menu: NSMenu) {
         muteController.refresh()
+        manualTarget = muteController.recoveryTarget
+        manualItem?.isHidden = manualTarget == nil
         updateStatusAppearance()
         refreshMenu()
     }
