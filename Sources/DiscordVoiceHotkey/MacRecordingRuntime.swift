@@ -140,6 +140,10 @@ final class MacRecordingRuntime: NSObject, RecordingSessionRuntime {
         Diagnostics.shared.record(.recording, cancel ? .cancelled : .stopped)
 
         if cancel {
+            // Cancelled audio is not delivered, but stays recoverable in memory.
+            if duration >= 0.5, let data = try? Data(contentsOf: url), !data.isEmpty {
+                recentRecordings.add(data: data, fileExtension: url.pathExtension, duration: duration, cancelled: true)
+            }
             try? FileManager.default.removeItem(at: url)
             return nil
         }

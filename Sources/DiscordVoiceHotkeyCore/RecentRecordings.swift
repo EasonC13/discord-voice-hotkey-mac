@@ -8,6 +8,7 @@ public struct RecentRecording: Equatable {
     public let duration: TimeInterval
     public let fileExtension: String
     public let data: Data
+    public var cancelled: Bool = false
 }
 
 public final class RecentRecordingStore {
@@ -18,10 +19,12 @@ public final class RecentRecordingStore {
     public var latest: RecentRecording? { items.first }
 
     @discardableResult
-    public func add(data: Data, fileExtension: String, duration: TimeInterval, at date: Date = Date()) -> RecentRecording? {
+    public func add(data: Data, fileExtension: String, duration: TimeInterval, at date: Date = Date(),
+                    cancelled: Bool = false) -> RecentRecording? {
         guard !data.isEmpty else { return nil }
         let item = RecentRecording(id: UUID(), createdAt: date, duration: max(0, duration),
-                                   fileExtension: fileExtension.isEmpty ? "m4a" : fileExtension, data: data)
+                                   fileExtension: fileExtension.isEmpty ? "m4a" : fileExtension, data: data,
+                                   cancelled: cancelled)
         items.insert(item, at: 0)
         if items.count > Self.capacity { items.removeLast(items.count - Self.capacity) }
         return item
@@ -34,7 +37,7 @@ public final class RecentRecordingStore {
         let f = DateFormatter(); f.calendar = calendar; f.timeZone = calendar.timeZone; f.dateFormat = "HH:mm:ss"
         let seconds = Int(item.duration.rounded())
         let length = seconds >= 60 ? "\(seconds / 60)m \(seconds % 60)s" : "\(seconds)s"
-        return "\(f.string(from: item.createdAt)) · \(length)"
+        return "\(f.string(from: item.createdAt)) · \(length)" + (item.cancelled ? " · cancelled" : "")
     }
 }
 

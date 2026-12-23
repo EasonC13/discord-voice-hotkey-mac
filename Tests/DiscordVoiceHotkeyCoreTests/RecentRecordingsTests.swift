@@ -26,6 +26,14 @@ final class RecentRecordingsTests: XCTestCase {
         XCTAssertEqual(RecentRecordingStore.menuTitle(for: item, calendar: calendar), "01:02:03 · 1m 15s")
     }
 
+    func testCancelledRecordingIsKeptAndLabelled() {
+        var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(identifier: "UTC")!
+        let store = RecentRecordingStore()
+        let item = store.add(data: Data([1]), fileExtension: "m4a", duration: 8, at: Date(timeIntervalSince1970: 0), cancelled: true)!
+        XCTAssertEqual(store.latest, item)
+        XCTAssertEqual(RecentRecordingStore.menuTitle(for: item, calendar: calendar), "00:00:00 · 8s · cancelled")
+    }
+
     func testPasteLastShortcutIsControlCommandR() {
         XCTAssertTrue(PasteLastRecordingShortcut.matches(keyCode: 15, modifiers: 4352))
         XCTAssertFalse(PasteLastRecordingShortcut.matches(keyCode: 15, modifiers: 4096))
