@@ -134,6 +134,7 @@ final class MacRecordingRuntime: NSObject, RecordingSessionRuntime {
     func stopRecording(cancel: Bool) -> URL? {
         guard let recorder else { return nil }
         let url = recorder.url
+        let duration = recorder.currentTime
         recorder.stop()
         self.recorder = nil
         Diagnostics.shared.record(.recording, cancel ? .cancelled : .stopped)
@@ -154,6 +155,10 @@ final class MacRecordingRuntime: NSObject, RecordingSessionRuntime {
         }
         let finalized = RecordingOutputFinalizer().finalize(source: url)
         Diagnostics.shared.record(.recording, .finalized)
+        // Keep a memory copy before any delivery, so a paste into the wrong window is recoverable.
+        if let data = try? Data(contentsOf: finalized) {
+            recentRecordings.add(data: data, fileExtension: finalized.pathExtension, duration: duration)
+        }
         return finalized
     }
 
@@ -270,6 +275,45 @@ final class MacRecordingRuntime: NSObject, RecordingSessionRuntime {
         pendingAutomaticSendID = nil
         pendingAutomaticSendTargetPID = nil
         automaticSendFocusWasInterrupted = false
+    }
+
+    let recentRecordings = RecentRecordingStore()
+
+    private func materialize(_ item: RecentRecording) throws -> URL {
+        try FileManager.default.createDirectory(at: recordingsDirectory, withIntermediateDirectories: true)
+        let url = recordingsDirectory.appendingPathComponent("voice-recovered-\(Self.timestamp()).\(item.fileExtension)")
+        try item.data.write(to: url, options: .atomic)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1_800) { try? FileManager.default.removeItem(at: url) }
+        return url
+    }
+
+    /// Explicit user action. A newer clipboard write also stops any older pending restore.
+    func copyRecentRecording(_ item: RecentRecording) throws {
+        let url = try materialize(item)
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        guard pasteboard.writeObjects([url as NSURL]) else { throw RuntimeError.pasteboardWrite }
+    }
+
+    /// Paste into whatever is focused now. Never presses Enter.
+    func pasteRecentRecording(_ item: RecentRecording) throws {
+        guard accessibilityAuthorized else {
+            Diagnostics.shared.record(.paste, .accessibilityDenied)
+            throw RuntimeError.accessibilityPermission
+        }
+        try copyRecentRecording(item)
+        guard let source = CGEventSource(stateID: .combinedSessionState),
+              let keyDown = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: true),
+              let keyUp = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: false) else {
+            throw RuntimeError.keyEventCreation
+        }
+        keyDown.flags = .maskCommand
+        keyUp.flags = .maskCommand
+        // Delay slightly so the user's own Ctrl+Command modifiers are released.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+            keyDown.post(tap: .cghidEventTap)
+            keyUp.post(tap: .cghidEventTap)
+        }
     }
 
     func deleteRecording(at url: URL) {
