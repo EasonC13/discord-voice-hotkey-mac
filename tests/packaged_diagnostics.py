@@ -12,7 +12,7 @@ with tempfile.TemporaryDirectory() as directory:
     assert run.returncode == 0, run.stderr
     assert "Native diagnostics UI/copy/export smoke passed" in run.stdout
     text = output.read_text()
-    assert "Voice Hotkey 2.7.0" in text
+    assert "Voice Hotkey 2.7.1" in text
     assert "httpResponse code=503" in text
     assert "No transcript, audio, credentials" in text
     assert output.stat().st_mode & 0o777 == 0o600
