@@ -7,6 +7,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var inputObservation: CoreAudioInputObservation?
     private var statusSymbol = ""
     private var muteHotKey: GlobalHotKey?
+    private var pasteLastHotKey: GlobalHotKey?
+    private var pasteLastItem: NSMenuItem?
+    private var recentMenuItem: NSMenuItem?
+
+    private func registerPasteLastHotKey() {
+        guard !isReserved(hotKeyConfiguration) else { return }
+        do {
+            pasteLastHotKey = try GlobalHotKey(configuration: HotKeyConfiguration(
+                keyCode: PasteLastRecordingShortcut.keyCode, carbonModifiers: PasteLastRecordingShortcut.modifiers,
+                displayName: PasteLastRecordingShortcut.displayName)) { [weak self] in self?.pasteLastRecording() }
+        } catch { recordFailure(.paste, code: (error as NSError).code) }
+    }
+
+    @objc private func pasteLastRecording() {
+        guard !machine.isRecording, let item = runtime.recentRecordings.latest else { return }
+        do { try runtime.pasteRecentRecording(item) }
+        catch { recordFailure(.paste, code: (error as NSError).code) }
+    }
+
+    @objc private func copyRecentRecording(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? UUID,
+              let item = runtime.recentRecordings.item(id: id) else { return }
+        do { try runtime.copyRecentRecording(item) }
+        catch { recordFailure(.paste, code: (error as NSError).code) }
+    }
+
+    private func refreshRecentMenu() {
+        let items = runtime.recentRecordings.items
+        pasteLastItem?.isEnabled = !items.isEmpty && !machine.isRecording
+        recentMenuItem?.title = "Recent Recordings (\(items.count))"
+        let submenu = NSMenu()
+        if items.isEmpty {
+            submenu.addItem(NSMenuItem(title: "No recordings yet", action: nil, keyEquivalent: ""))
+        } else {
+            let note = NSMenuItem(title: "Click to copy. Kept in memory until quit.", action: nil, keyEquivalent: "")
+            note.isEnabled = false
+            submenu.addItem(note)
+            for item in items {
+                let entry = NSMenuItem(title: RecentRecordingStore.menuTitle(for: item),
+                                       action: #selector(copyRecentRecording(_:)), keyEquivalent: "")
+                entry.target = self
+                entry.representedObject = item.id
+                submenu.addItem(entry)
+            }
+        }
+        recentMenuItem?.submenu = submenu
+    }
     private var muteMenuItem: NSMenuItem?
     private var manualTarget: MicrophoneIdentity?
     private var manualItem: NSMenuItem?
@@ -80,6 +127,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             registerHotKey(hotKeyConfiguration)
             registerCancelHotKey()
             registerTextHotKey()
+            registerPasteLastHotKey()
         } else {
             recordFailure(.hotkeyAudio, code: 1)
         }
@@ -152,6 +200,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         textItem.target = self
         menu.addItem(textItem)
         transcriptionItem = textItem
+        let pasteLast = NSMenuItem(title: "Paste Last Recording  ⌃⌘R", action: #selector(pasteLastRecording), keyEquivalent: "")
+        pasteLast.target = self
+        menu.addItem(pasteLast)
+        pasteLastItem = pasteLast
+        let recent = NSMenuItem(title: "Recent Recordings (0)", action: nil, keyEquivalent: "")
+        menu.addItem(recent)
+        recentMenuItem = recent
         let serverItem = NSMenuItem(title: "Transcription Server URL…", action: #selector(changeSpeechServer), keyEquivalent: "")
         serverItem.target = self
         menu.addItem(serverItem)
@@ -274,6 +329,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func isReserved(_ configuration: HotKeyConfiguration) -> Bool {
         MicrophoneMuteShortcut.matches(keyCode: configuration.keyCode, modifiers: configuration.carbonModifiers)
             || CancelShortcut.matches(keyCode: configuration.keyCode, modifiers: configuration.carbonModifiers)
+            || PasteLastRecordingShortcut.matches(keyCode: configuration.keyCode, modifiers: configuration.carbonModifiers)
             || (configuration.keyCode == 17 && configuration.carbonModifiers == 4096)
     }
 
@@ -422,7 +478,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func applyHotKey(_ configuration: HotKeyConfiguration) throws {
         guard !isReserved(configuration) else {
-            throw NSError(domain: "DiscordVoiceHotkey", code: 1, userInfo: [NSLocalizedDescriptionKey: "Ctrl+E (Cancel), Ctrl+T (Transcribe), and Command+M (Microphone Mute) are reserved. Choose a different audio shortcut."])
+            throw NSError(domain: "DiscordVoiceHotkey", code: 1, userInfo: [NSLocalizedDescriptionKey: "Ctrl+E (Cancel), Ctrl+T (Transcribe), Ctrl+Command+R (Paste Last Recording) and Command+M (Microphone Mute) are reserved. Choose a different audio shortcut."])
         }
         guard HotKeyRegistrationPolicy.shouldAttemptRegistration(
             configurationChanged: configuration != hotKeyConfiguration,
@@ -437,6 +493,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if cancelHotKey == nil { registerCancelHotKey() }
         if textHotKey == nil { registerTextHotKey() }
         if muteHotKey == nil { registerMuteHotKey() }
+        if pasteLastHotKey == nil { registerPasteLastHotKey() }
         refreshMenu()
     }
 
@@ -479,6 +536,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func refreshMenu() {
+        refreshRecentMenu()
         muteMenuItem?.title = "Default Input: \(muteController.menuStatus)  ⌘M — \(muteRegistrationStatus)"
         diagnosticStatusItem?.title = log.persistenceFailed ? "⚠ Diagnostics persistence failed — use Copy Diagnostics" : speechJobs.status
         recoveryItem?.title = "Recover Transcript / Retry Audio (\(speechJobs.availableCount))…"
